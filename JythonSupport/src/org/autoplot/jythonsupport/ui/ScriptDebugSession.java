@@ -68,6 +68,14 @@ public class ScriptDebugSession {
         debugger.setListener(listener);
     }
     
+    private String maybeShorten(String s,int len) {
+        if ( s.length()<len ) {
+            return s;
+        } else {
+            return s.substring(0,len-3)+"...";
+        }
+    }
+    
     public String eval( String expr ) {
         if ( debugger.isStopped() ) {
             debugger.evaluate(expr);
@@ -82,7 +90,11 @@ public class ScriptDebugSession {
         } catch (InterruptedException ex) {
             return "not available (interrupted exception)";
         } catch ( ExecutionException ex ) {
-            return "not available (execution exception)";
+            if ( ex.getMessage().contains("SyntaxError") ) {
+                return "syntax error: "+maybeShorten(expr,20);
+            } else {
+                return "not available (got ExecutionException)";
+            }
         }
     }
 
