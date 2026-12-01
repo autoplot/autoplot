@@ -20,6 +20,7 @@ import javax.swing.text.Element;
 import jsyntaxpane.components.Markers;
 import jsyntaxpane.components.Markers.SimpleMarker;
 import org.das2.util.ColorUtil;
+import org.python.core.Py;
 import org.python.core.PyException;
 import org.python.core.PyIgnoreMethodTag;
 import org.python.core.PyInteger;
@@ -557,6 +558,58 @@ public class EditorAnnotationsSupport {
     }
     
     /**
+     * From ChatGPT, this uses the Python parser to evaluate if the string is a valid expression.
+     * @param s any string
+     * @return true if it is a syntax-correct expression.
+     */
+    private static boolean isValidExpression(String s) {
+        if (s.length() == 0) {
+            return false;
+        }
+
+        try {
+            Py.compile_flags(s, "<debugger>", "eval", null);
+            return true;
+        } catch (PyException ex) {
+            if (Py.matchException(ex, Py.SyntaxError)) {
+                return false;
+            }
+            throw ex;
+        }
+    }
+    
+    /**
+     * remove extra characters that will make the string an invalid expression
+     * @param s any string
+     * @return s or possibly a substring of s.
+     */
+    private String maybeTrimToMakeValid(String expression) {
+        String s = expression.trim();
+
+        if (isValidExpression(s)) {
+            return s;
+        }
+
+        // Try removing the fewest possible characters.
+        int maxTrim = Math.min(8, s.length() - 1);
+
+        for (int n = 1; n <= maxTrim; n++) {
+            for (int left = 0; left <= n; left++) {
+                int right = n - left;
+
+                String candidate = s.substring(
+                        left, s.length() - right).trim();
+
+                if (isValidExpression(candidate)) {
+                    return candidate;
+                }
+            }
+        }
+
+        return s;
+    }
+    
+    /**
      * The editor component should delegate to these.
      * @param me
      * @return the text
@@ -565,6 +618,7 @@ public class EditorAnnotationsSupport {
         int offset= editorPanel.viewToModel(me.getPoint());
         if ( editorPanel.getSelectionStart()<=offset && offset<=editorPanel.getSelectionEnd() ) {
             String expr= editorPanel.getSelectedText();
+            expr= maybeTrimToMakeValid(expr);
             if ( expressionLookup!=null ) {
                 if ( expr!=null ) {
                     PyObject po= expressionLookup.lookup(expr);
@@ -580,7 +634,13 @@ public class EditorAnnotationsSupport {
                                 return "<html>"+expr+"="+peek+"<br>"+po.getType();
                             }
                         } else {
-                            return "<html>"+expr+"="+peek+"<br>"+po.getType();
+                            if ( peek.startsWith("syntax error") ) {
+                                return peek;
+                            } else if ( peek.startsWith("not available (") ) {
+                                return peek;
+                            } else {
+                                return "<html>"+expr+"="+peek+"<br>"+po.getType();
+                            }
                         }
                     }
                 }
