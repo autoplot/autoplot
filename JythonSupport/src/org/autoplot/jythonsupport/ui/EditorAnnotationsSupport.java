@@ -618,7 +618,7 @@ public class EditorAnnotationsSupport {
         int offset= editorPanel.viewToModel(me.getPoint());
         if ( editorPanel.getSelectionStart()<=offset && offset<=editorPanel.getSelectionEnd() ) {
             String expr= editorPanel.getSelectedText();
-            expr= maybeTrimToMakeValid(expr);
+            if ( expr!=null ) expr= maybeTrimToMakeValid(expr);
             if ( expressionLookup!=null ) {
                 if ( expr!=null ) {
                     PyObject po= expressionLookup.lookup(expr);
