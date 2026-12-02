@@ -1319,6 +1319,17 @@ public final class PngWalkTool extends javax.swing.JPanel {
         });
         writeGif.setToolTipText("Write the visible images to an animated GIF file.");
         toolsMenu.add( writeGif );
+        
+        JMenuItem writeVideoMenuItem = new JMenuItem(
+            new AbstractAction("Write to MP4...") {
+                @Override
+                public void actionPerformed(ActionEvent e) {
+                    PngWalkVideoExporter.showDialog( tool, tool.getSequence() );
+                }
+            }
+        );
+
+        toolsMenu.add(writeVideoMenuItem);      
 
         final JMenuItem writeHtml= new JMenuItem( new AbstractAction( "Write to HTML..." ) {
             @Override
@@ -1362,7 +1373,7 @@ public final class PngWalkTool extends javax.swing.JPanel {
             man.updateBookmarks( bookmarksMenu, tool.getSelector() );
         });
         man.setVisible(false);
-        man.setPrefNode("pngwalk","autoplot.default.pngwalk.bookmarks", "http://autoplot.org/data/pngwalk.demos.xml");
+        man.setPrefNode("pngwalk","autoplot.default.pngwalk.bookmarks", "https://autoplot.org/data/pngwalk.demos.xml");
 
         man.updateBookmarks( bookmarksMenu, tool.getSelector() );
 
@@ -1373,7 +1384,7 @@ public final class PngWalkTool extends javax.swing.JPanel {
             @Override
             public void actionPerformed(ActionEvent e) {
                 LoggerManager.logGuiEvent(e);        
-                String surl = "http://autoplot.org/PNGWalks";
+                String surl = "https://autoplot.org/PNGWalks";
                 AutoplotUtil.openBrowser(surl);
             }
         });
