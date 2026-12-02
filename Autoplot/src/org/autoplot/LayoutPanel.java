@@ -97,6 +97,12 @@ public class LayoutPanel extends javax.swing.JPanel {
     private ApplicationModel applicationModel; // used for history.
     
     private boolean selectionChanged= false;
+    
+    /**
+     * if this is set to true, then we are handling a selection on one list, and this should
+     * not fire off subsequent events.
+     */
+    private boolean updatingSelection= false;
             
     /** Creates new form LayoutPanel */
     public LayoutPanel() {
@@ -105,35 +111,60 @@ public class LayoutPanel extends javax.swing.JPanel {
             @Override
             public void propertyChange(PropertyChangeEvent evt) {
                 Object o = canvasLayoutPanel1.getComponent();
-                if ( !( o instanceof Component ) ) {
-                    System.err.println("Here stop");
+                try {
+                    updatingSelection= true;
+                    Plot plot = dom.getController().getPlotFor((Component) o);
+                    List<Object> p= canvasLayoutPanel1.getSelectedComponents();
+                    if (plot != null) {
+                        dom.getController().setPlot(plot);
+                        canvasLayoutPanel1.setSelectedComponents(p);
+                    }
+                    tallerButton.setEnabled(plot!=null);
+                    shorterButton.setEnabled(plot!=null);
+                    addPlotsButton.setEnabled(plot!=null);
+                    addPlotsButton.setEnabled(plot!=null);
+                    int count = getSelectedPlots().size();
+                    sameHeightButton.setEnabled( count>1 );
+                    String selectText;
+                    switch (count) {
+                        case 1:
+                            if ( plot!=null ) {
+                                selectText= plot.getId();
+                            } else {
+                                selectText= "";
+                            }
+                            break;
+                        default:
+                            selectText= String.format( "%d plots selected", count );
+                            break;
+                    }
+                    selectedPlotLabel.setText(selectText);
+                    List<PlotElement> pes= DomUtil.getPlotElementsFor(dom, plot);
+                    List<PlotElement> allPes = Arrays.asList(dom.getPlotElements());
+                    int[] indices = pes.stream()
+                        .mapToInt(allPes::indexOf)
+                        .filter(i -> i >= 0)
+                        .toArray();
+                    plotElementListComponent.setSelectedIndices(indices);
+                    
+                    if ( plot!=null ) {
+                        List<BindingModel> bms= new ArrayList(Arrays.asList(dom.getController().getBindingsFor(plot)));
+                        bms.addAll( Arrays.asList(dom.getController().getBindingsFor(plot.getXaxis())) );
+                        bms.addAll( Arrays.asList(dom.getController().getBindingsFor(plot.getYaxis())) );
+                        List<BindingModel> allBms= new ArrayList<>();
+                        for ( int i=0; i<bindingListComponent.getModel().getSize(); i++ ) {
+                            allBms.add((BindingModel)bindingListComponent.getModel().getElementAt(i));
+                        }       
+                        indices = bms.stream()
+                            .mapToInt(allBms::indexOf)
+                            .filter(i -> i >= 0)
+                            .toArray();
+                        bindingListComponent.setSelectedIndices(indices);
+                    }
+                    
+                } finally {
+                    updatingSelection= false;
                 }
-                Plot plot = dom.getController().getPlotFor((Component) o);
-                List<Object> p= canvasLayoutPanel1.getSelectedComponents();
-                if (plot != null) {
-                    dom.getController().setPlot(plot);
-                    canvasLayoutPanel1.setSelectedComponents(p);
-                }
-                tallerButton.setEnabled(plot!=null);
-                shorterButton.setEnabled(plot!=null);
-                addPlotsButton.setEnabled(plot!=null);
-                addPlotsButton.setEnabled(plot!=null);
-                int count = getSelectedPlots().size();
-                sameHeightButton.setEnabled( count>1 );
-                String selectText;
-                switch (count) {
-                    case 1:
-                        if ( plot!=null ) {
-                            selectText= plot.getId();
-                        } else {
-                            selectText= "";
-                        }
-                        break;
-                    default:
-                        selectText= String.format( "%d plots selected", count );
-                        break;
-                }
-                selectedPlotLabel.setText(selectText);
             }
         });
         plotElementListComponent.addListSelectionListener(plotElementSelectionListener);
@@ -165,39 +196,44 @@ public class LayoutPanel extends javax.swing.JPanel {
         bindingListComponent.addListSelectionListener(new ListSelectionListener() {
             @Override
             public void valueChanged(ListSelectionEvent e) {
-                if ( e.getValueIsAdjusting() ) {
+                if ( updatingSelection || e.getValueIsAdjusting() ) {
                     return;
                 }
-                if ( e.getSource() instanceof JList ) {
-                    JList s= (JList)e.getSource();
-                    BindingModel bm= (BindingModel)s.getSelectedValue();
-                    if ( bm==null ) return;
-                    List<Object> select= new ArrayList<>();
-                    DomNode a= DomUtil.getElementById( dom, bm.getSrcId() );
-                    if ( a instanceof Axis ) {
-                        for ( Plot p: dom.getPlots() ) {
-                            if ( p.getXaxis()==a || p.getYaxis()==a || p.getZaxis()==a ) {
-                                a= p;
+                try {
+                    if ( e.getSource() instanceof JList ) {
+                        JList s= (JList)e.getSource();
+                        BindingModel bm= (BindingModel)s.getSelectedValue();
+                        if ( bm==null ) return;
+                        List<Object> select= new ArrayList<>();
+                        DomNode a= DomUtil.getElementById( dom, bm.getSrcId() );
+                        if ( a instanceof Axis ) {
+                            for ( Plot p: dom.getPlots() ) {
+                                if ( p.getXaxis()==a || p.getYaxis()==a || p.getZaxis()==a ) {
+                                    a= p;
+                                }
                             }
                         }
-                    }
-                    select.add(a);
-                    DomNode b= DomUtil.getElementById( dom, bm.getDstId() );
-                    if ( b instanceof Axis ) {
-                        for ( Plot p: dom.getPlots() ) {
-                            if ( p.getXaxis()==b || p.getYaxis()==b || p.getZaxis()==b ) {
-                                b= p;
+                        select.add(a);
+                        DomNode b= DomUtil.getElementById( dom, bm.getDstId() );
+                        if ( b instanceof Axis ) {
+                            for ( Plot p: dom.getPlots() ) {
+                                if ( p.getXaxis()==b || p.getYaxis()==b || p.getZaxis()==b ) {
+                                    b= p;
+                                }
                             }
                         }
+                        select.add(b);
+                        if ( a instanceof Plot ) {
+                            canvasLayoutPanel1.setComponent(a);
+                        } else if ( b instanceof Plot ) {
+                            canvasLayoutPanel1.setComponent(b);
+                        }
+
+                        canvasLayoutPanel1.setSelectedComponents(select);
+                        
                     }
-                    select.add(b);
-                    if ( a instanceof Plot ) {
-                        canvasLayoutPanel1.setComponent(a);
-                    } else if ( b instanceof Plot ) {
-                        canvasLayoutPanel1.setComponent(b);
-                    }
-                    
-                    canvasLayoutPanel1.setSelectedComponents(select);
+                } finally {
+                    updatingSelection= false;
                 }
                 
             }
@@ -611,6 +647,9 @@ public class LayoutPanel extends javax.swing.JPanel {
             if ( plot==null ) {
                 return;
             }
+            if ( updatingSelection ) {
+                return;
+            }
             List<PlotElement> pes = dom.getController().getPlotElementsFor(plot);
             List<PlotElement> allElements = Arrays.asList(dom.getPlotElements());
             List<Integer> indices = new ArrayList<>();
@@ -640,9 +679,14 @@ public class LayoutPanel extends javax.swing.JPanel {
                 @Override
                 public void run() {
                     logger.finer("enter plotListener");
-                    plotElementListComponent.setSelectedIndices(iindices);
-                    bindingListComponent.setSelectedIndices(ibindingIndices);
-                    selectionChanged= true;
+                    try {
+                        updatingSelection= true;
+                        plotElementListComponent.setSelectedIndices(iindices);
+                        bindingListComponent.setSelectedIndices(ibindingIndices);
+                        selectionChanged= true;
+                    } finally {
+                        updatingSelection= false;
+                    }
                     updatePlotsList();
                     repaint();
                 }
@@ -803,7 +847,11 @@ public class LayoutPanel extends javax.swing.JPanel {
                 updatePlotElementListImmediately();
             } 
         };
-        SwingUtilities.invokeLater(run);
+        if ( SwingUtilities.isEventDispatchThread() ) {
+            run.run();
+        } else {
+            SwingUtilities.invokeLater(run);
+        }
     }
 
     /**
@@ -1594,6 +1642,7 @@ public class LayoutPanel extends javax.swing.JPanel {
         logger.log(Level.FINE, "panelListComponentValueChanged {0}", evt.getValueIsAdjusting());
         if ( !evt.getValueIsAdjusting() ) {
             selectionChanged= true;
+            plotElementListComponent.getSelectedIndex();
             repaint();
         }
     }//GEN-LAST:event_plotElementListComponentValueChanged
