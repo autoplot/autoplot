@@ -1324,7 +1324,7 @@ public final class PngWalkTool extends javax.swing.JPanel {
             new AbstractAction("Write to MP4...") {
                 @Override
                 public void actionPerformed(ActionEvent e) {
-                    PngWalkVideoExporter.showDialog( tool, tool.getSequence() );
+                    tool.writeAnimatedGif(true);
                 }
             }
         );
@@ -3219,15 +3219,24 @@ public final class PngWalkTool extends javax.swing.JPanel {
             monitor.finished();
         }
     }
-     
+    
+    public void writeAnimatedGif( ) {
+        writeAnimatedGif(false);
+    }
+    
     /** 
      * Write the displayed images to an animated gif.
+     * @param convertToMp4
      */
-    public void writeAnimatedGif( ) {
+    public void writeAnimatedGif( final boolean convertToMp4 ) {
         JFileChooser choose= new JFileChooser();
         
         Preferences prefs= Preferences.userNodeForPackage(PngWalkTool.class);
         String fname= prefs.get( "writeToGif", "/tmp/pngwalk.gif" );
+        
+        if ( convertToMp4 ) {
+            fname= fname.substring(0,fname.length()-4)+".mp4";
+        }
         
         choose.setSelectedFile( new File(fname) );
         final String[] opts= new String[] { "10ms", "50ms", "200ms", "400ms", "800ms", "1000ms", "1200ms", "realTime", "secondPerDay" };
@@ -3253,7 +3262,31 @@ public final class PngWalkTool extends javax.swing.JPanel {
             final String fdelay= (String)jo.getSelectedItem();
             Runnable run= () -> {
                 try {
-                    writeToAnimatedGifImmediately( mon, f, fdelay, r60.isSelected() );
+                    if ( convertToMp4 ) {
+                        mon.setTaskSize(1000);
+                        mon.started();
+                        String s= f.getAbsolutePath();
+                        File gifFile= new File( s.substring(0,s.length()-4) + ".png" );
+                        try {
+                            
+                            writeToAnimatedGifImmediately( mon.getSubtaskMonitor(0,800,"write animated gif"), gifFile, fdelay, r60.isSelected() );
+                            if (!mon.isCancelled()) {
+                                PngWalkVideoExporter.convertGifToMp4( gifFile, f, mon.getSubtaskMonitor(800,1000,"convert to mp4") );
+                            }
+                        } catch (IOException | InterruptedException ex) {
+                            JOptionPane.showMessageDialog( parentWindow, "<html>Unable to export to mp4.<br>" + ex.getMessage());
+                            return;
+                            
+                        } finally {        
+                            if (!gifFile.delete()) {
+                                gifFile.deleteOnExit();
+                            }
+                            mon.finished();
+                        }
+                    } else {
+                        writeToAnimatedGifImmediately( mon, f, fdelay, r60.isSelected() );
+                    }
+                    
                     File outf= new File( f.getParentFile(), "pngwalk.mp4" );
                     String cmd= "ffmpeg -i "
                             + f.toString() + " "
