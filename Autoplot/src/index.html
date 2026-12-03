@@ -16,7 +16,7 @@
         <p>
         <img alt="screenshot"  src="screen.png">
         </p>
-        <p><small>ChatGPT-coded <a href="https://github.com/autoplot/dev/blob/master/demos/2026/20261109/asteroids.jy">script</a> is a pretty fun Asteroids game with nice details in 350 lines of Jython code.</small></p>
+        <p><small>Quick look at two years of illuminance data from HAPI server.</small></p>
             <p>Autoplot allows plotting of data from many data sources, including remote CDF files and HAPI servers. 
 	   Datasets are identified with URIs, and by the URI's extension, data are loaded into one uniform data model.  Data are 
            then displayed by determining the rendering method and axis ranges to provide a useful display with interactive axes and
@@ -30,8 +30,9 @@
 
         <p>Autoplot's development is guided by feedback from those using it.  Thanks for your feedback!</p>
                 
-        <p>Bugfixes (2026-12-02):</p>
+        <p>Bugfixes (2026-12-03):</p>
         <ul>
+            <li>Zero-length rank 2 dataset would cause runtime error with mouse crosshair.
             <li><a href="https://sourceforge.net/p/autoplot/bugs/2921/">2921</a>: Corrections to selecting a plot in the layout shows the bindings for the plot.
             <li><a href="https://sourceforge.net/p/autoplot/bugs/2930/">2930</a>: clarify error message when the selection results in an error.
             <li>CVE-2026-114938: Vulnerability in Java in dmg, exe, rpm, and deb releases.  Review showed Java 8 is not affected.
