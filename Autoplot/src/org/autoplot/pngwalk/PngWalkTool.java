@@ -1324,7 +1324,11 @@ public final class PngWalkTool extends javax.swing.JPanel {
             new AbstractAction("Write to MP4...") {
                 @Override
                 public void actionPerformed(ActionEvent e) {
-                    tool.writeAnimatedGif(true);
+                    if ( PngWalkVideoExporter.isFFmpegAvailable() ) {
+                        tool.writeAnimatedGif(true);
+                    } else {
+                        PngWalkVideoExporter.showInstallDialog(tool);
+                    }
                 }
             }
         );
@@ -1503,6 +1507,11 @@ public final class PngWalkTool extends javax.swing.JPanel {
             if ( seq!=null && seq.size()!=0 ) seq.skipBy(e.getWheelRotation());
         });
 
+        Runnable run= () -> {
+            PngWalkVideoExporter.isFFmpegAvailable();
+        };
+        new Thread(run).start();
+        
         setStatus("ready");
 
     }

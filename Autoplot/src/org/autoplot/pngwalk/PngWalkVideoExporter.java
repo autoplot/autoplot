@@ -18,12 +18,20 @@ public final class PngWalkVideoExporter {
     private PngWalkVideoExporter() {
     }
 
+    private static Boolean ffmpegAvailable= null;
+    
+    
     /**
      * Return true if FFmpeg is installed and available
      * to the current Java process.
+     * @return true if it is available
      */
-    public static boolean isFFmpegAvailable() {
+    public synchronized static boolean isFFmpegAvailable() {
 
+        if ( ffmpegAvailable!=null ) {
+            return ffmpegAvailable;
+        }
+        
         Process process = null;
 
         try {
@@ -76,12 +84,15 @@ public final class PngWalkVideoExporter {
 
     /**
      * Convert an animated GIF to an MP4 video, preserving
-     * the timing of the animated GIF.
+     * the timing of the animated GIF.This method blocks and must not be called on the EDT.The caller owns the 
+     * progress monitor lifecycle.
      *
-     * This method blocks and must not be called on the EDT.
-     * The caller owns the progress monitor lifecycle.
-     *
+     * @param gifFile
+     * @param mp4File
+     * @param monitor
      * @return true if successful, false if cancelled
+     * @throws java.io.IOException
+     * @throws java.lang.InterruptedException
      */
     public static boolean convertGifToMp4(
             File gifFile,
