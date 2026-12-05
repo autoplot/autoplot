@@ -3,6 +3,12 @@ package org.autoplot.jythonsupport;
 import java.util.*;
 import java.util.List;
 import java.io.InputStream;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
+import java.lang.reflect.Field;
+import java.lang.reflect.Array;
+import java.beans.Introspector;
+import java.beans.PropertyDescriptor;
 import org.python.core.*;
 import org.python.parser.SimpleNode;
 import org.python.parser.ast.*;
@@ -94,6 +100,7 @@ public class StaticCodeAnalysis {
     private static class Flow {
         final Set<String> defined = new HashSet<>();
         final Set<String> nonCallable = new HashSet<>();
+        final Map<String, JavaValue> javaValues = new HashMap<>();
         final Map<String, ValueKind> kinds = new HashMap<>();
         final Map<String, FunctionDef> signatures = new HashMap<>();
         final Map<String, Set<SimpleNode>> reaching = new HashMap<>();
@@ -104,6 +111,7 @@ public class StaticCodeAnalysis {
             f.defined.addAll(defined);
             f.nonCallable.addAll(nonCallable);
             f.kinds.putAll(kinds);
+            f.javaValues.putAll(javaValues);
             f.signatures.putAll(signatures);
             for (Map.Entry<String, Set<SimpleNode>> e : reaching.entrySet())
                 f.reaching.put(e.getKey(), new HashSet<>(e.getValue()));
@@ -121,6 +129,7 @@ public class StaticCodeAnalysis {
             for (Map.Entry<String, Set<SimpleNode>> e : b.reaching.entrySet())
                 f.reaching.computeIfAbsent(e.getKey(), k -> new HashSet<>()).addAll(e.getValue());
             f.nonCallable.retainAll(b.nonCallable);
+            f.javaValues.entrySet().removeIf(e -> !e.getValue().equals(b.javaValues.get(e.getKey())));
             f.kinds.entrySet().removeIf(e -> b.kinds.get(e.getKey()) != e.getValue());
             f.signatures.entrySet().removeIf(e -> b.signatures.get(e.getKey()) != e.getValue());
             f.dynamic |= b.dynamic;
@@ -133,7 +142,36 @@ public class StaticCodeAnalysis {
         FUNCTION, NUMBER, NONE, IMMUTABLE_SEQUENCE, MUTABLE_CONTAINER, UNKNOWN
     }
 
+    /** A Java class reference, or an instance with a known declared type. */
+    private static final class JavaValue {
+        final Class<?> type;
+        final boolean classReference;
+        JavaValue(Class<?> type, boolean classReference) {
+            this.type = type;
+            this.classReference = classReference;
+        }
+        @Override public boolean equals(Object other) {
+            if (!(other instanceof JavaValue)) return false;
+            JavaValue v = (JavaValue) other;
+            return type == v.type && classReference == v.classReference;
+        }
+        @Override public int hashCode() {
+            return type.hashCode() * 31 + (classReference ? 1 : 0);
+        }
+    }
+
+    /** Reflection diagnostics describe the declared Java API, not runtime subclasses. */
+    public static final class JavaDiagnostic {
+        public final SimpleNode node;
+        public final String message;
+        JavaDiagnostic(SimpleNode node, String message) {
+            this.node = node;
+            this.message = message;
+        }
+    }
+
     public static final class AnalysisResult {
+        public final List<JavaDiagnostic> javaDiagnostics = new ArrayList<>();
         /** Invalid indexing, item assignment, or attribute access on known values. */
         public final List<SimpleNode> discardedComparisons = new ArrayList<>();
         public final List<SimpleNode> duplicateKeys = new ArrayList<>();
@@ -150,13 +188,16 @@ public class StaticCodeAnalysis {
         final AnalysisResult result = new AnalysisResult();
         final Set<String> predefined;
         final Set<String> functions;
+        final Map<String, List<Method>> javaFunctions;
+        final Map<Class<?>, Method[]> methodCache = new HashMap<>();
         final List<Scope> scopes = new ArrayList<>();
         Scope scope;
         int complexDepth;
         Flow flow = new Flow();
-        Analyzer(Set<String> predefined, Set<String> functions) {
+        Analyzer(Set<String> predefined, Set<String> functions, Map<String, List<Method>> javaFunctions) {
             this.predefined = predefined;
             this.functions = functions;
+            this.javaFunctions = javaFunctions;
         }
         /** Resolve a name to its lexical owner, honoring explicit global declarations. */
         Scope owner(String name) {
@@ -194,6 +235,7 @@ public class StaticCodeAnalysis {
             if (complexDepth > 0 && node != null) s.used.add(node);
             flow.defined.add(name);
             flow.kinds.remove(name);
+            flow.javaValues.remove(name);
             flow.signatures.remove(name);
             if (literal) flow.nonCallable.add(name);
             else flow.nonCallable.remove(name);
@@ -213,6 +255,7 @@ public class StaticCodeAnalysis {
                 flow.defined.remove(n.id);
                 flow.nonCallable.remove(n.id);
                 flow.kinds.remove(n.id);
+                flow.javaValues.remove(n.id);
                 flow.signatures.remove(n.id);
             }
             else bind(n.id, n, false);
@@ -230,8 +273,12 @@ public class StaticCodeAnalysis {
                 }
             }
             ValueKind kind = kindOf(n.value);
+            JavaValue javaValue = javaValue(n.value);
             for (exprType t : n.targets) {
                 target(t, false);
+                if (t instanceof Name && javaValue != null) {
+                    flow.javaValues.put(((Name) t).id, javaValue);
+                }
                 if (t instanceof Name && kind != ValueKind.UNKNOWN) {
                     flow.kinds.put(((Name) t).id, kind);
                 }
@@ -277,6 +324,7 @@ public class StaticCodeAnalysis {
 
         @Override
         public Object visitCall(Call n) throws Exception {
+            checkJavaCall(n);
             FunctionDef definition = signature(n.func);
             if (flow.reachable && definition != null && invalidArguments(n, definition.args)) {
                 result.argumentErrors.add(n);
@@ -309,6 +357,159 @@ public class StaticCodeAnalysis {
             }
             n.traverse(this);
             return null;
+        }
+
+        /** Load metadata without running a Java class initializer. */
+        Class<?> loadClass(String name) {
+            try {
+                return Class.forName(name, false, StaticCodeAnalysis.class.getClassLoader());
+            } catch (ClassNotFoundException | LinkageError | SecurityException ex) {
+                return null;
+            }
+        }
+
+        boolean unshadowed(String name) {
+            for (Scope s = scope; s != null; s = s.parent) {
+                if (s.declarations.names.contains(name) || s.declarations.globals.contains(name)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        /** Only infer a return type when every arity-compatible overload agrees.
+         * Jython conversions are deliberately not approximated by Java assignability. */
+        List<Method> candidates(Call call, List<Method> methods) {
+            List<Method> matches = new ArrayList<>();
+            for (Method m : methods) {
+                Class<?>[] p = m.getParameterTypes();
+                boolean special = p.length > 0 && p[0] == PyObject[].class;
+                if (special || m.isVarArgs() || p.length == call.args.length) {
+                    matches.add(m);
+                }
+            }
+            return matches;
+        }
+
+        List<Method> methods(Class<?> type) {
+            try {
+                return Arrays.asList(methodCache.computeIfAbsent(type, Class::getMethods));
+            } catch (LinkageError | SecurityException ex) {
+                return null;
+            }
+        }
+
+        List<Method> callMethods(Call call) {
+            if (call.func instanceof Name) {
+                String name = ((Name) call.func).id;
+                return unshadowed(name) ? javaFunctions.get(name) : null;
+            }
+            if (!(call.func instanceof Attribute)) return null;
+            Attribute attr = (Attribute) call.func;
+            JavaValue receiver = javaValue(attr.value);
+            if (receiver == null) return null;
+            List<Method> all = methods(receiver.type);
+            if (all == null) return null;
+            List<Method> matching = new ArrayList<>();
+            for (Method m : all) {
+                if (m.getName().equals(attr.attr)
+                        && (!receiver.classReference || Modifier.isStatic(m.getModifiers()))) {
+                    matching.add(m);
+                }
+            }
+            return matching;
+        }
+
+        boolean simpleCall(Call call) {
+            return call.starargs == null && call.kwargs == null && call.keywords.length == 0;
+        }
+
+        JavaValue javaValue(exprType expression) {
+            if (flow.dynamic || complexDepth != 0 || !flow.reachable) return null;
+            if (expression instanceof Name) return flow.javaValues.get(((Name) expression).id);
+            if (expression instanceof Attribute) {
+                Attribute a = (Attribute) expression;
+                JavaValue receiver = javaValue(a.value);
+                if (receiver == null) return null;
+                try {
+                    Field field = receiver.type.getField(a.attr);
+                    if (!receiver.classReference || Modifier.isStatic(field.getModifiers())) {
+                        return instanceType(field.getType());
+                    }
+                } catch (NoSuchFieldException | LinkageError | SecurityException ex) {
+                    // A JavaBean property may expose a getter instead of a field.
+                }
+                if (!receiver.classReference) {
+                    try {
+                        for (PropertyDescriptor property : Introspector.getBeanInfo(receiver.type).getPropertyDescriptors()) {
+                            if (property.getName().equals(a.attr) && property.getReadMethod() != null) {
+                                return instanceType(property.getPropertyType());
+                            }
+                        }
+                    } catch (Exception | LinkageError ex) {
+                        return null;
+                    }
+                }
+                return null;
+            }
+            if (!(expression instanceof Call)) return null;
+            Call call = (Call) expression;
+            if (!simpleCall(call)) return null;
+            JavaValue constructor = javaValue(call.func);
+            if (constructor != null && constructor.classReference) {
+                return instanceType(constructor.type);
+            }
+            List<Method> methods = callMethods(call);
+            if (methods == null) return null;
+            Class<?> type = null;
+            for (Method method : candidates(call, methods)) {
+                if (type != null && type != method.getReturnType()) return null;
+                type = method.getReturnType();
+            }
+            return instanceType(type);
+        }
+
+        JavaValue instanceType(Class<?> type) {
+            // Primitive and Python wrapper results have Python rather than Java semantics.
+            if (type == null || type.isPrimitive() || type == Object.class
+                    || type == String.class || PyObject.class.isAssignableFrom(type)
+                    || type.isArray() || Number.class.isAssignableFrom(type)
+                    || type == Boolean.class || type == Character.class) return null;
+            return new JavaValue(type, false);
+        }
+
+        /** Missing members on a declared interface are advisory: a runtime subtype
+         * may supply them. Do not diagnose Python special methods or bean callables. */
+        void checkJavaCall(Call call) {
+            if (flow.dynamic || complexDepth != 0 || !flow.reachable || !simpleCall(call)) return;
+            if (call.func instanceof Attribute) {
+                Attribute a = (Attribute) call.func;
+                if (a.attr.startsWith("__")) return;
+                JavaValue receiver = javaValue(a.value);
+                if (receiver == null || javaValue(a) != null) return;
+                List<Method> methods = callMethods(call);
+                if (methods == null) return;
+                if (methods.isEmpty()) {
+                    // Public fields and bean properties can contain Python callables.
+                    try {
+                        receiver.type.getField(a.attr);
+                        return;
+                    } catch (NoSuchFieldException ex) {
+                        // Continue with the bean check.
+                    } catch (LinkageError | SecurityException ex) { return; }
+                    try {
+                        for (PropertyDescriptor p : Introspector.getBeanInfo(receiver.type).getPropertyDescriptors()) {
+                            if (p.getName().equals(a.attr)) return;
+                        }
+                    } catch (Exception | LinkageError ex) { return; }
+                    result.javaDiagnostics.add(new JavaDiagnostic(call,
+                            "Method " + a.attr + " is not declared on " + receiver.type.getName()));
+                } else if (candidates(call, methods).isEmpty()) {
+                    result.javaDiagnostics.add(new JavaDiagnostic(call,
+                            "No declared overload of " + receiver.type.getName() + "." + a.attr
+                            + " accepts " + call.args.length + " positional arguments"));
+                }
+            }
         }
 
         /** A signature is usable only when the same definition reaches this call. */
@@ -545,6 +746,7 @@ public class StaticCodeAnalysis {
             // Unknown iterators may be empty; proven nonempty iterators need no zero-trip path.
             if (!guaranteed) flow = Flow.merge(start, flow);
             flow.signatures.clear();
+            flow.javaValues.clear();
             flow.kinds.clear(); // Loop-carried types are not yet solved to a fixed point.
             walk(n.orelse);
             return null;
@@ -559,6 +761,7 @@ public class StaticCodeAnalysis {
             complexDepth--;
             flow = Flow.merge(start, flow);
             flow.signatures.clear();
+            flow.javaValues.clear();
             flow.kinds.clear();
             walk(n.orelse);
             return null;
@@ -624,7 +827,12 @@ public class StaticCodeAnalysis {
             if (n.names.length == 0) flow.dynamic = true;
             for (aliasType a : n.names) {
                 if ("*".equals(a.name)) flow.dynamic = true;
-                else bind(imported(a,true), a,false);
+                else {
+                    String name = imported(a, true);
+                    bind(name, a, false);
+                    Class<?> type = loadClass(n.module + "." + a.name);
+                    if (type != null) flow.javaValues.put(name, new JavaValue(type, true));
+                }
             }
             return null;
         }
@@ -724,6 +932,7 @@ public class StaticCodeAnalysis {
     }
     private static class AppNames {
         static final Set<String> FUNCTIONS = new HashSet<>();
+        static final Map<String, List<Method>> JAVA_FUNCTIONS = new HashMap<>();
         static final Set<String> NAMES = load();
         static Set<String> load() {
             Set<String> names = new HashSet<>(Arrays.asList("dom","monitor","plotx","plot","dataset","annotation"));
@@ -742,6 +951,10 @@ public class StaticCodeAnalysis {
                     if (value instanceof PyFunction || value instanceof PyBuiltinFunction
                             || value instanceof PyReflectedFunction) {
                         FUNCTIONS.add(key.toString());
+                        if (value instanceof PyReflectedFunction) {
+                            List<Method> methods = reflectedMethods((PyReflectedFunction) value);
+                            if (!methods.isEmpty()) JAVA_FUNCTIONS.put(key.toString(), methods);
+                        }
                     }
                 }
             }  catch (Exception ex) {
@@ -750,15 +963,47 @@ public class StaticCodeAnalysis {
             return names;
         }
     }
+    /** Jython 2.2 exposes overload entries through a package-private class.
+     * If metadata is inaccessible, leave the function's return type unknown. */
+    private static List<Method> reflectedMethods(PyReflectedFunction function) {
+        List<Method> methods = new ArrayList<>();
+        try {
+            Object entries = function.argslist;
+            for (int i = 0; i < function.nargs; i++) {
+                Object entry = Array.get(entries, i);
+                Field data = entry.getClass().getField("data");
+                data.setAccessible(true);
+                Object value = data.get(entry);
+                if (!(value instanceof Method) || !Modifier.isStatic(((Method) value).getModifiers())) {
+                    return Collections.emptyList();
+                }
+                methods.add((Method) value);
+            }
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError ex) {
+            return Collections.emptyList();
+        }
+        return methods;
+    }
+
+    public static AnalysisResult analyze(String script, boolean appContext, String pwd) {
+        return analyze(script, names(appContext, pwd), functionNames(appContext),
+                appContext ? AppNames.JAVA_FUNCTIONS : Collections.emptyMap());
+    }
+
     public static AnalysisResult analyze(String script, Set<String> predefined) {
         return analyze(script, predefined, new HashSet<>(Arrays.asList("zeros", "range", "xrange", "plot")));
     }
 
     /** Explicit function inventory for callers that supply their own namespace. */
     public static AnalysisResult analyze(String script, Set<String> predefined, Set<String> functions) {
+        return analyze(script, predefined, functions, Collections.emptyMap());
+    }
+
+    public static AnalysisResult analyze(String script, Set<String> predefined,
+            Set<String> functions, Map<String, List<Method>> javaFunctions) {
         Module module = (Module) org.python.core.parser.parse(script,"exec");
         try {
-            return new Analyzer(predefined, functions).run(module);
+            return new Analyzer(predefined, functions, javaFunctions).run(module);
         }
         catch (Exception ex) {
             throw new IllegalStateException("Static analysis failed",ex);
@@ -781,7 +1026,7 @@ public class StaticCodeAnalysis {
         return analyze(script,names(appContext,pwd),functionNames(appContext)).undefined;
     }
     public static List<SimpleNode> showReassignFunctionCall(String script, boolean appContext, String pwd) {
-        AnalysisResult result = analyze(script, names(appContext,pwd), functionNames(appContext));
+        AnalysisResult result = analyze(script, appContext, pwd);
         // The legacy editor has no separate invalid-operation channel.
         List<SimpleNode> nodes = new ArrayList<>(result.nonCallable);
         nodes.addAll(result.invalidOperations);
@@ -790,6 +1035,7 @@ public class StaticCodeAnalysis {
         nodes.addAll(result.unreachable);
         nodes.addAll(result.argumentErrors);
         nodes.addAll(result.unpackingErrors);
+        for (JavaDiagnostic diagnostic : result.javaDiagnostics) nodes.add(diagnostic.node);
         return nodes;
     }
     public static List<SimpleNode> showWriteWithoutRead(String script) {

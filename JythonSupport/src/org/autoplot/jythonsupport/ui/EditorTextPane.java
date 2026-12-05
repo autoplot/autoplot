@@ -80,8 +80,12 @@ import org.autoplot.jythonsupport.SimplifyScriptSupport;
 import org.autoplot.jythonsupport.StaticCodeAnalysis;
 import org.das2.qstream.StreamException;
 import org.python.core.PySyntaxError;
+import org.python.parser.ast.Attribute;
+import org.python.parser.ast.Call;
 import org.python.parser.ast.Name;
+import org.python.parser.ast.Tuple;
 import org.python.parser.ast.aliasType;
+import org.python.parser.ast.exprType;
 
 /**
  * Special editor for Jython scripts, adding undo and redo actions, bigger/smaller
@@ -418,12 +422,144 @@ public class EditorTextPane extends JEditorPane {
     }
     
     /**
+     * Annotate the source code associated with an AST node.
+     *
+     * The old Jython AST provides starting positions but does not consistently provide ending positions. Estimate the length from
+     * the node's contents when possible.
+     */
+    private void annotateDiagnostic(
+            SimpleNode n, String annotationType, String message) {
+        
+        if (n == null || n.beginLine < 1 || n.beginColumn < 1) {
+            return;
+        }
+
+        int len = 1;
+
+        if (n instanceof Name) {
+            len = ((Name) n).id.length();
+
+        } else if (n instanceof aliasType) {
+            aliasType a = (aliasType) n;
+
+            if (a.asname != null) {
+                len = a.asname.length();
+            } else {
+                len = a.name.length();
+            }
+
+        } else if (n instanceof Call) {
+            Call c = (Call) n;
+
+            // Highlight the function name rather than its arguments.
+            if (c.func instanceof Name) {
+                n = c.func;
+                len = ((Name) n).id.length();
+
+            } else if (c.func instanceof Attribute) {
+                n = c.func;
+                len = ((Attribute) n).attr.length();
+            }
+
+        } else if (n instanceof Attribute) {
+            len = ((Attribute) n).attr.length();
+        } else if (n instanceof Tuple) {
+            Tuple t = (Tuple) n;
+
+            for (exprType e : t.elts) {
+                if (e instanceof Name && e.beginLine == n.beginLine) {
+                    int end = e.beginColumn + ((Name) e).id.length();
+                    len = Math.max(len, end - n.beginColumn);
+                }
+            }
+        }
+
+        support.annotateChars(
+                n.beginLine,
+                n.beginColumn,
+                n.beginColumn + Math.max(1, len),
+                annotationType,
+                message,
+                null);
+    }
+    
+    private void showDiagnostics(
+        List<SimpleNode> nodes, String annotationType, String message) {
+
+        for (SimpleNode n : nodes) {
+            annotateDiagnostic(n, annotationType, message);
+        }
+    }
+    
+    /**
      * do static analysis on code and highlite results.
      */
     void doStaticCodeAnalysis() {
         support.clearAnnotations();
-        showWriteWithoutRead();
-        showReadButNotAssigned();
+
+        String script = getText();
+
+        // Analyze the script once, collecting all categories of diagnostics.
+        StaticCodeAnalysis.AnalysisResult result
+                = StaticCodeAnalysis.analyze(script, true, "");
+
+        // Unused assignments and imports are hints rather than errors.
+        for (SimpleNode n : result.unused) {
+            if (n instanceof Name && "_".equals(((Name) n).id)) {
+                continue;
+            }
+
+            String message = "assigned but not read";
+
+            if (n instanceof aliasType) {
+                message = "import not used";
+            }
+
+            annotateDiagnostic(n,
+                    EditorAnnotationsSupport.ANNO_CODE_HINT, message);
+        }
+
+        // Undefined symbols.
+        showDiagnostics(result.undefined,
+                EditorAnnotationsSupport.ANNO_WARNING,
+                "name not assigned");
+
+        // Invalid operations on objects of known types.
+        showDiagnostics(result.nonCallable,
+                EditorAnnotationsSupport.ANNO_WARNING,
+                "object is not callable");
+
+        showDiagnostics(result.invalidOperations,
+                EditorAnnotationsSupport.ANNO_WARNING,
+                "invalid operation for this type of object");
+
+        // Suspicious but syntactically valid Python constructs.
+        showDiagnostics(result.discardedComparisons,
+                EditorAnnotationsSupport.ANNO_WARNING,
+                "comparison result is discarded; did you mean assignment?");
+
+        showDiagnostics(result.duplicateKeys,
+                EditorAnnotationsSupport.ANNO_WARNING,
+                "duplicate dictionary key");
+
+        showDiagnostics(result.unreachable,
+                EditorAnnotationsSupport.ANNO_CODE_HINT,
+                "unreachable code");
+
+        // Function signatures and assignment structure.
+        showDiagnostics(result.argumentErrors,
+                EditorAnnotationsSupport.ANNO_WARNING,
+                "incorrect function arguments");
+
+        showDiagnostics(result.unpackingErrors,
+                EditorAnnotationsSupport.ANNO_WARNING,
+                "incorrect number of values to unpack");
+
+        // Java reflection diagnostics already carry explanatory messages.
+        for (StaticCodeAnalysis.JavaDiagnostic d : result.javaDiagnostics) {
+            annotateDiagnostic(d.node,
+                    EditorAnnotationsSupport.ANNO_WARNING, d.message);
+        }
     }
     
     protected void showWriteWithoutRead() {

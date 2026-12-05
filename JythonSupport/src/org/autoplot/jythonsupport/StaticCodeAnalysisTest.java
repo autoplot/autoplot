@@ -23,13 +23,46 @@ public class StaticCodeAnalysisTest {
     }
 
     private static void diagnostics(String script, int... expected) {
-        StaticCodeAnalysis.AnalysisResult r = StaticCodeAnalysis.analyze(script,
-                new HashSet<>(Arrays.asList("condition", "zeros")));
-        int[] actual = {r.discardedComparisons.size(), r.duplicateKeys.size(),
-            r.unreachable.size(), r.argumentErrors.size(), r.unpackingErrors.size()};
-        if (!Arrays.equals(actual, expected)) {
-            throw new AssertionError(script + " got " + Arrays.toString(actual));
+        System.err.println("```python");
+        System.err.println(script);
+        System.err.println("```");
+
+        StaticCodeAnalysis.AnalysisResult r
+                = StaticCodeAnalysis.analyze(script,
+                        new HashSet<>(Arrays.asList("condition", "zeros")));
+
+        String[] categories = {
+            "Discarded comparisons",
+            "Duplicate keys",
+            "Unreachable code",
+            "Argument errors",
+            "Unpacking errors"
+        };
+
+        int[] actual = {
+            r.discardedComparisons.size(),
+            r.duplicateKeys.size(),
+            r.unreachable.size(),
+            r.argumentErrors.size(),
+            r.unpackingErrors.size()
+        };
+
+        for (int i = 0; i < actual.length; i++) {
+            if (actual[i] != 0 || expected[i] != 0) {
+                System.err.printf(
+                        "  %s: %d (expected %d)%n",
+                        categories[i], actual[i], expected[i]);
+            }
         }
+
+        if (!Arrays.equals(actual, expected)) {
+            throw new AssertionError(
+                    script + " got " + Arrays.toString(actual));
+        }
+
+        System.err.println("PASS");
+        System.err.println();
+
         count++;
     }
 
