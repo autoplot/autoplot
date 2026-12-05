@@ -1,0 +1,101 @@
+package org.autoplot.jythonsupport;
+
+import java.util.*;
+
+/** Standalone regression tests; no JUnit dependency. */
+public class StaticCodeAnalysisTest {
+    private static int count;
+    private static void check(String script, int undefined, int unused, int calls) {
+        StaticCodeAnalysis.AnalysisResult r = StaticCodeAnalysis.analyze(script,
+                new HashSet<>(Arrays.asList("range", "xrange", "None", "condition", "Exception", "zeros", "plot")));
+        if (r.undefined.size()!=undefined || r.unused.size()!=unused || r.nonCallable.size()!=calls) {
+            throw new AssertionError(script + "\nundefined=" + r.undefined + " unused=" + r.unused + " calls=" + r.nonCallable);
+        }
+        count++;
+    }
+    private static void operations(String script, int expected) {
+        StaticCodeAnalysis.AnalysisResult result = StaticCodeAnalysis.analyze(script,
+                new HashSet<>(Arrays.asList("zeros", "None", "condition")));
+        if (result.invalidOperations.size() != expected) {
+            throw new AssertionError(script + "\nInvalid operations: " + result.invalidOperations);
+        }
+        count++;
+    }
+
+    private static void diagnostics(String script, int... expected) {
+        StaticCodeAnalysis.AnalysisResult r = StaticCodeAnalysis.analyze(script,
+                new HashSet<>(Arrays.asList("condition", "zeros")));
+        int[] actual = {r.discardedComparisons.size(), r.duplicateKeys.size(),
+            r.unreachable.size(), r.argumentErrors.size(), r.unpackingErrors.size()};
+        if (!Arrays.equals(actual, expected)) {
+            throw new AssertionError(script + " got " + Arrays.toString(actual));
+        }
+        count++;
+    }
+
+    public static void main(String[] args) {
+        check("x=1\nprint x\n",0,0,0);
+        check("print missing\n",1,0,0);
+        check("x=1\n",0,1,0);
+        check("def f(x):\n    return x\nprint x\n",1,0,0);
+        check("def f():\n    return gain\ngain=1\nprint f()\n",0,0,0);
+        check("x=1\ndef f():\n    print x\n    x=2\n",1,1,0);
+        check("if condition:\n    x=1\nelse:\n    x=2\nprint x\n",0,0,0);
+        check("if condition:\n    x=1\nprint x\n",1,0,0);
+        check("if condition:\n    x=1\nelse:\n    print x\n",1,0,0);
+        check("result=zeros(100)\niout=0\nfor i in xrange(10):\n    for j in xrange(10):\n        result[iout]=i+j\n        iout=iout+1\n",0,0,0);
+        check("a=[i*2 for i in range(10) if i>3]\nprint a\n",0,0,0);
+        check("try:\n    ds=1\nexcept Exception:\n    ds=2\nprint ds\n",0,0,0);
+        check("key=1\ndef f():\n    global key\n    key=2\nprint key\n",0,0,0);
+        check("x=1\nx()\n",0,0,1);
+        check("f=range\nf=xrange\nprint f(3)\n",0,1,0);
+        check("A=5\nA=6\nif A==6:\n    print 'yes'\n",0,1,0);
+        check("A=5\nif condition:\n    A=6\nprint A\n",0,0,0);
+        check("A=5\nif condition:\n    A=6\nelse:\n    A=7\nprint A\n",0,1,0);
+        check("A=5\nprint A\nA=6\nprint A\n",0,0,0);
+        check("import java.lang\nprint java\n",0,0,0);
+        check("x=0\nx+=1\nprint x\n",0,0,0);
+        check("f=lambda x: x+1\nprint f(2)\n",0,0,0);
+        check("from foo import *\nprint unknown\n",0,0,0);
+        check("for i in xrange(10):\n    for j in xrange(10):\n        Bob=2\nprint Bob\n",0,2,0);
+        check("for i in xrange(0):\n    Bob=2\nprint Bob\n",1,1,0);
+        check("for i in xrange(10,0,-1):\n    Bob=2\nprint Bob\n",0,1,0);
+        check("for i in [1]:\n    Bob=2\nprint Bob\n",0,1,0);
+        check("for i in xrange(10):\n    if condition:\n        break\n    Bob=2\nprint Bob\n",1,1,0);
+        operations("d=zeros(10)\nzeros[2]=0\nprint d\n", 1);
+        operations("d=zeros(10)\nd[2]=0\nprint d\n", 0);
+        operations("print zeros[2]\n", 1);
+        operations("x=5\nprint x[0]\n", 1);
+        operations("x=None\nx.foo()\n", 1);
+        operations("x=(1,2,3)\nx[0]=5\n", 1);
+        operations("x=(1,2,3)\nprint x[0]\n", 0);
+        operations("zeros=[1,2,3]\nzeros[0]=5\n", 0);
+        operations("f=zeros\nf[0]=5\n", 1);
+        operations("if condition:\n    x=5\nelse:\n    x=[1]\nprint x[0]\n", 0);
+        operations("def f():\n    return 1\nf[0]=2\n", 1);
+        operations("x=[1]\nx[0]=2\n", 0);
+        operations("from foo import *\nzeros[0]=2\n", 0);
+        check("x=None\nx()\n", 0, 0, 1);
+        diagnostics("x=1\nx==2\n", 1,0,0,0,0);
+        diagnostics("x=1\nif x==2:\n    print x\n", 0,0,0,0,0);
+        diagnostics("d={'Bx':1,'Bx':2}\n", 0,1,0,0,0);
+        diagnostics("d={1:1,+1:2,'1':3}\n", 0,1,0,0,0);
+        diagnostics("d={'x':1,'y':2}\n", 0,0,0,0,0);
+        diagnostics("def f():\n    return 1\n    print 2\n", 0,0,1,0,0);
+        diagnostics("def f():\n    if condition:\n        return 1\n    print 2\n", 0,0,0,0,0);
+        diagnostics("for x in [1]:\n    break\n    print x\nprint 2\n", 0,0,1,0,0);
+        diagnostics("def f(a,b=2):\n    return a+b\nf()\nf(1,2,3)\nf(1,a=2)\nf(1,c=2)\n", 0,0,0,4,0);
+        diagnostics("def f(a,b=2):\n    return a+b\nf(1)\nf(b=3,a=2)\n", 0,0,0,0,0);
+        diagnostics("def f(a,*args,**kw):\n    return a\nf(1,2,c=3)\n", 0,0,0,0,0);
+        diagnostics("def f(a):\n    return a\nf(*zeros(1))\n", 0,0,0,0,0);
+        diagnostics("def f(a):\n    return a\nf=zeros\nf()\n", 0,0,0,0,0);
+        diagnostics("a,b=(1,2,3)\n", 0,0,0,0,1);
+        diagnostics("def f():\n    return 1,2,3\na,b=f()\n", 0,0,0,0,1);
+        diagnostics("def f():\n    if condition:\n        return 1,2\n    return 1,2,3\na,b=f()\n", 0,0,0,0,0);
+        diagnostics("def f():\n    return 1,2,3\na,b,c=f()\n", 0,0,0,0,0);
+        // Real calibration bug: Bz was silently omitted from the output bundle.
+        check("time,bx,by,bz=zeros(4)\nresult=plot(time,bx,by,bx)\n",0,1,0);
+        if (!StaticCodeAnalysis.showReadButNotAssigned("print len([])\n",false,null).isEmpty()) throw new AssertionError("builtins");
+        System.out.println("Passed " + (count+1) + " tests");
+    }
+}

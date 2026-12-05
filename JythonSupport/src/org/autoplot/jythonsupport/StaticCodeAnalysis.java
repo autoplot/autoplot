@@ -1,507 +1,814 @@
-/*
- * To change this license header, choose License Headers in Project Properties.
- * To change this template file, choose Tools | Templates
- * and open the template in the editor.
- */
 package org.autoplot.jythonsupport;
 
-import java.io.IOException;
-import java.io.InputStream;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.LinkedHashMap;
+import java.util.*;
 import java.util.List;
-import java.util.Map;
-import java.util.logging.Level;
-import java.util.logging.Logger;
-import org.das2.jythoncompletion.Utilities;
-import org.das2.util.LoggerManager;
-import org.python.core.PyList;
-import org.python.core.PyObject;
-import org.python.core.PyStringMap;
+import java.io.InputStream;
+import org.python.core.*;
 import org.python.parser.SimpleNode;
-import org.python.parser.ast.Assign;
-import org.python.parser.ast.BinOp;
-import org.python.parser.ast.Call;
-import org.python.parser.ast.ClassDef;
-import org.python.parser.ast.For;
-import org.python.parser.ast.FunctionDef;
-import org.python.parser.ast.Global;
-import org.python.parser.ast.If;
-import org.python.parser.ast.Import;
-import org.python.parser.ast.ImportFrom;
-import org.python.parser.ast.ListComp;
+import org.python.parser.ast.*;
 import org.python.parser.ast.Module;
-import org.python.parser.ast.Name;
-import org.python.parser.ast.Tuple;
-import org.python.parser.ast.VisitorBase;
-import org.python.parser.ast.While;
-import org.python.parser.ast.aliasType;
-import org.python.parser.ast.exprType;
-import org.python.parser.ast.listcompType;
-import org.python.parser.ast.stmtType;
 import org.python.util.InteractiveInterpreter;
 
-/**
- * Static Code Analysis checks for bug patterns like variable writes without a read.
- * @author jbf
- */
+/** Conservative static analysis for the Jython 2.2 AST. Never executes user code. */
 public class StaticCodeAnalysis {
-    
-    private static final Logger logger = LoggerManager.getLogger("jython.staticcodeanalysis");
-
-    private static final Map<String,SimpleNode> definedNamesApp= new HashMap<>();
-    
-    static {
-        try {
-            
-            //TODO: this is silly.  Figure out how to do this correctly:
-            definedNamesApp.put("None",null);
-            definedNamesApp.put("True",null);
-            definedNamesApp.put("False",null);
-            definedNamesApp.put("len",null);
-            definedNamesApp.put("open",null);
-            definedNamesApp.put("str",null);
-            definedNamesApp.put("range",null);
-            definedNamesApp.put("xrange",null);
-            definedNamesApp.put("int",null);
-            definedNamesApp.put("float",null);
-            definedNamesApp.put("Exception",null);
-            definedNamesApp.put("isinstance",null);
-            definedNamesApp.put("zip",null);
-            
-            //TODO: more are needed, this is still experimental!
-            InteractiveInterpreter interp= JythonUtil.createInterpreter(true);
-            
-            if ( org.autoplot.jythonsupport.Util.isLegacyImports() ) {
-                boolean appContext= true;
-                if ( appContext ) {
-                    try ( InputStream in = JythonUtil.class.getResource("/appContextImports2025.py").openStream() ) {
-                        interp.execfile( in, "/appContextImports2025.py" ); // JythonRefactory okay
-                    }
-                }
-            }
-            
-            definedNamesApp.put( "dom", null );
-            definedNamesApp.put( "monitor", null );
-            definedNamesApp.put( "plotx", null );
-            definedNamesApp.put( "plot", null );
-            definedNamesApp.put( "dataset", null );
-            definedNamesApp.put( "annotation", null );
-            
-            PyObject po= interp.getLocals();
-            if ( po instanceof PyStringMap ) {
-                PyStringMap psm= (PyStringMap)po;
-                PyList k= psm.keys();
-                for ( int i=0; i<k.__len__(); i++ ) {
-                    definedNamesApp.put( k.get(i).toString(), null );
-                }
-            }
-            
-        } catch (IOException ex) {
-            Logger.getLogger(JythonUtil.class.getName()).log(Level.SEVERE, null, ex);
+    /** Null-safe traversal helpers for the original Jython AST visitor. */
+    private static abstract class Walker extends VisitorBase {
+        @Override
+        protected Object unhandled_node(SimpleNode node) {
+            return null;
+        }
+        @Override
+        public void traverse(SimpleNode node) throws Exception {
+            node.traverse(this);
+        }
+        void walk(SimpleNode node) throws Exception {
+            if (node != null) node.accept(this);
+        }
+        void walk(SimpleNode[] nodes) throws Exception {
+            if (nodes != null) for (SimpleNode node : nodes) walk(node);
         }
     }
-    private static class VisitNamesVisitorBase<R> extends VisitorBase {
 
-        String name;
-        
-        /**
-         * list containing nodes where name is found.
-         */
-        List<SimpleNode> names;
-        
-        Map<String,SimpleNode> assignButNotReadWarning;
-        List<SimpleNode> reassignedBeforeReadWarning;
-        Map<String,SimpleNode> readButNotAssignedError;
-        Map<String,SimpleNode> definedNames;
-        Map<String,SimpleNode> reassignedFunctionCalls; // the things that have been reassigned.
-        List<SimpleNode> reassignedFunctionCallWarning; // the things reassigned and then used as functions.
+    private static String imported(aliasType a, boolean from) {
+        return a.asname != null ? a.asname : from ? a.name : a.name.split("\\.")[0];
+    }
 
-        VisitNamesVisitorBase(String name) {
-            if ( name==null ) throw new NullPointerException("set to empty string not null");
-            this.name = name;
-            names = new ArrayList();
-            assignButNotReadWarning= new LinkedHashMap<>();
-            reassignedBeforeReadWarning= new ArrayList<>();
-            reassignedFunctionCalls= new LinkedHashMap<>();
-            reassignedFunctionCallWarning= new ArrayList<>();
-            readButNotAssignedError= new LinkedHashMap<>();
-            definedNames= new HashMap<>(definedNamesApp);
-            //definedNames= new HashMap<>();
+    /** Collect declarations without descending into nested lexical scopes. */
+    private static class Declarations extends Walker {
+        final Set<String> names = new HashSet<>();
+        final Set<String> globals = new HashSet<>();
+        @Override
+        public Object visitName(Name n) {
+            if (n.ctx != Name.Load) names.add(n.id);
+            return null;
         }
-        
-        /**
-         * add a name which is known to be valid, like PWD.
-         * @param name 
-         */
-        public void addName( String name ) {
-            if ( !definedNames.containsKey(name) ) {
-                definedNames.put( name, null );
+        @Override
+        public Object visitGlobal(Global n) {
+            globals.addAll(Arrays.asList(n.names));
+            return null;
+        }
+        @Override
+        public Object visitFunctionDef(FunctionDef n) {
+            names.add(n.name);
+            return null;
+        }
+        @Override
+        public Object visitClassDef(ClassDef n) {
+            names.add(n.name);
+            return null;
+        }
+        @Override
+        public Object visitLambda(Lambda n) {
+            return null;
+        }
+        @Override
+        public Object visitImport(Import n) {
+            for (aliasType a : n.names) names.add(imported(a, false));
+            return null;
+        }
+        @Override
+        public Object visitImportFrom(ImportFrom n) {
+            for (aliasType a : n.names) names.add(imported(a, true));
+            return null;
+        }
+    }
+
+    /** Lexical declarations and assignment history, shared by all paths in a scope. */
+    private static class Scope {
+        final Scope parent;
+        final Declarations declarations;
+        final Map<String, Set<SimpleNode>> writes = new LinkedHashMap<>();
+        final Set<String> reads = new HashSet<>();
+        final Set<String> external = new HashSet<>();
+        final Set<SimpleNode> used = new HashSet<>();
+        final Set<SimpleNode> overwritten = new HashSet<>();
+        final boolean function;
+        Scope(Scope parent, Declarations declarations, boolean function) {
+            this.parent = parent;
+            this.declarations = declarations;
+            this.function = function;
+        }
+    }
+
+    /** Flow state: definitely assigned names and definitely non-callable values. */
+    private static class Flow {
+        final Set<String> defined = new HashSet<>();
+        final Set<String> nonCallable = new HashSet<>();
+        final Map<String, ValueKind> kinds = new HashMap<>();
+        final Map<String, FunctionDef> signatures = new HashMap<>();
+        final Map<String, Set<SimpleNode>> reaching = new HashMap<>();
+        boolean dynamic;
+        boolean reachable = true;
+        Flow copy() {
+            Flow f = new Flow();
+            f.defined.addAll(defined);
+            f.nonCallable.addAll(nonCallable);
+            f.kinds.putAll(kinds);
+            f.signatures.putAll(signatures);
+            for (Map.Entry<String, Set<SimpleNode>> e : reaching.entrySet())
+                f.reaching.put(e.getKey(), new HashSet<>(e.getValue()));
+            f.dynamic = dynamic;
+            f.reachable = reachable;
+            return f;
+        }
+        // A name is definite only if it is defined on every reachable incoming path.
+        // Reaching assignments, in contrast, are combined by union.
+        static Flow merge(Flow a, Flow b) {
+            if (!a.reachable) return b.copy();
+            if (!b.reachable) return a.copy();
+            Flow f = a.copy();
+            f.defined.retainAll(b.defined);
+            for (Map.Entry<String, Set<SimpleNode>> e : b.reaching.entrySet())
+                f.reaching.computeIfAbsent(e.getKey(), k -> new HashSet<>()).addAll(e.getValue());
+            f.nonCallable.retainAll(b.nonCallable);
+            f.kinds.entrySet().removeIf(e -> b.kinds.get(e.getKey()) != e.getValue());
+            f.signatures.entrySet().removeIf(e -> b.signatures.get(e.getKey()) != e.getValue());
+            f.dynamic |= b.dynamic;
+            return f;
+        }
+    }
+
+    /** Only types whose operation support is known without executing user code. */
+    private enum ValueKind {
+        FUNCTION, NUMBER, NONE, IMMUTABLE_SEQUENCE, MUTABLE_CONTAINER, UNKNOWN
+    }
+
+    public static final class AnalysisResult {
+        /** Invalid indexing, item assignment, or attribute access on known values. */
+        public final List<SimpleNode> discardedComparisons = new ArrayList<>();
+        public final List<SimpleNode> duplicateKeys = new ArrayList<>();
+        public final List<SimpleNode> unreachable = new ArrayList<>();
+        public final List<SimpleNode> argumentErrors = new ArrayList<>();
+        public final List<SimpleNode> unpackingErrors = new ArrayList<>();
+        public final List<SimpleNode> invalidOperations = new ArrayList<>();
+        public final List<SimpleNode> undefined = new ArrayList<>();
+        public final List<SimpleNode> unused = new ArrayList<>();
+        public final List<SimpleNode> nonCallable = new ArrayList<>();
+    }
+
+    private static class Analyzer extends Walker {
+        final AnalysisResult result = new AnalysisResult();
+        final Set<String> predefined;
+        final Set<String> functions;
+        final List<Scope> scopes = new ArrayList<>();
+        Scope scope;
+        int complexDepth;
+        Flow flow = new Flow();
+        Analyzer(Set<String> predefined, Set<String> functions) {
+            this.predefined = predefined;
+            this.functions = functions;
+        }
+        /** Resolve a name to its lexical owner, honoring explicit global declarations. */
+        Scope owner(String name) {
+            Scope s = scope;
+            if (s.declarations.globals.contains(name)) {
+                while (s.parent != null) s = s.parent;
+                return s;
             }
+            while (s.parent != null && !s.declarations.names.contains(name)) s = s.parent;
+            return s;
+        }
+        void read(Name n) {
+            Scope s = owner(n.id);
+            s.reads.add(n.id);
+            if (s != scope) s.external.add(n.id);
+            Set<SimpleNode> defs = flow.reaching.get(n.id);
+            if (defs != null) s.used.addAll(defs);
+            boolean local = s == scope && scope.function && scope.declarations.names.contains(n.id)
+                    && !scope.declarations.globals.contains(n.id);
+            boolean known = flow.defined.contains(n.id) || (!local && predefined.contains(n.id));
+            if (s != scope) known |= s.declarations.names.contains(n.id);
+            if (!known && !flow.dynamic && flow.reachable) result.undefined.add(n);
+        }
+        /** Record a new definition and retire definitions overwritten on this path. */
+        void bind(String name, SimpleNode node, boolean literal) {
+            Scope s = owner(name);
+            if (node != null) s.writes.computeIfAbsent(name, k -> new LinkedHashSet<>()).add(node);
+            if (s != scope) s.external.add(name);
+            Set<SimpleNode> previous = flow.reaching.get(name);
+            if (previous != null && complexDepth == 0 && !flow.dynamic && flow.reachable)
+                s.overwritten.addAll(previous);
+            Set<SimpleNode> next = new HashSet<>();
+            if (node != null) next.add(node);
+            flow.reaching.put(name, next);
+            if (complexDepth > 0 && node != null) s.used.add(node);
+            flow.defined.add(name);
+            flow.kinds.remove(name);
+            flow.signatures.remove(name);
+            if (literal) flow.nonCallable.add(name);
+            else flow.nonCallable.remove(name);
+        }
+        void target(exprType n, boolean literal) throws Exception {
+            if (n instanceof Name) bind(((Name)n).id, n, literal);
+            else if (n instanceof Tuple) for (exprType e : ((Tuple)n).elts) target(e, false);
+            else if (n instanceof org.python.parser.ast.List)
+                for (exprType e : ((org.python.parser.ast.List)n).elts) target(e, false);
+            else walk(n);
+        }
+        @Override
+        public Object visitName(Name n) {
+            if (n.ctx == Name.Load) read(n);
+            else if (n.ctx == Name.Del) {
+                read(n);
+                flow.defined.remove(n.id);
+                flow.nonCallable.remove(n.id);
+                flow.kinds.remove(n.id);
+                flow.signatures.remove(n.id);
+            }
+            else bind(n.id, n, false);
+            return null;
+        }
+        @Override
+        public Object visitAssign(Assign n) throws Exception {
+            walk(n.value);
+            Integer length = tupleLength(n.value);
+            for (exprType target : n.targets) {
+                Integer expected = literalLength(target);
+                if (flow.reachable && length != null && expected != null
+                        && !length.equals(expected)) {
+                    result.unpackingErrors.add(target);
+                }
+            }
+            ValueKind kind = kindOf(n.value);
+            for (exprType t : n.targets) {
+                target(t, false);
+                if (t instanceof Name && kind != ValueKind.UNKNOWN) {
+                    flow.kinds.put(((Name) t).id, kind);
+                }
+            }
+            return null;
+        }
+        @Override
+        public Object visitAugAssign(AugAssign n) throws Exception {
+            if (n.target instanceof Name) read((Name)n.target);
+            else walk(n.target);
+            walk(n.value);
+            target(n.target, false);
+            return null;
+        }
+        /** Resolve only stable, known values. Unknown Java objects are not guessed. */
+        ValueKind kindOf(exprType expression) {
+            if (expression instanceof Num) return ValueKind.NUMBER;
+            if (expression instanceof Str || expression instanceof Tuple) {
+                return ValueKind.IMMUTABLE_SEQUENCE;
+            }
+            if (expression instanceof org.python.parser.ast.List || expression instanceof Dict) {
+                return ValueKind.MUTABLE_CONTAINER;
+            }
+            if (expression instanceof Lambda) return ValueKind.FUNCTION;
+            if (!(expression instanceof Name) || flow.dynamic) {
+                return ValueKind.UNKNOWN;
+            }
+            String name = ((Name) expression).id;
+            ValueKind known = complexDepth == 0 ? flow.kinds.get(name) : null;
+            if (known != null) return known;
+            // A declaration anywhere in an enclosing scope may shadow a predefined name.
+            for (Scope s = scope; s != null; s = s.parent) {
+                if (s.declarations.names.contains(name) || s.declarations.globals.contains(name)) {
+                    return ValueKind.UNKNOWN;
+                }
+            }
+            if (predefined.contains(name)) {
+                if ("None".equals(name)) return ValueKind.NONE;
+                if (functions.contains(name)) return ValueKind.FUNCTION;
+            }
+            return ValueKind.UNKNOWN;
         }
 
-        private void handleStmtType( stmtType st ) {
-            logger.log(Level.FINER, "handleStmtType line{0}", st.beginLine);
-            try {
-                if ( st instanceof ImportFrom ) {
-                    for ( aliasType a: ((ImportFrom) st).names ) {
-                        if ( a.asname!=null ) {
-                            this.addName( a.asname );
-                            logger.log(Level.FINE, "assignButNotReadWarning asname {0}", a.asname);
-                            this.assignButNotReadWarning.put( a.asname, a );
-                        } else {
-                            this.addName( a.name );
-                            logger.log(Level.FINE, "assignButNotReadWarning name {0}", a.name);
-                            this.assignButNotReadWarning.put( a.name, a );
-                        }
+        @Override
+        public Object visitCall(Call n) throws Exception {
+            FunctionDef definition = signature(n.func);
+            if (flow.reachable && definition != null && invalidArguments(n, definition.args)) {
+                result.argumentErrors.add(n);
+            }
+            ValueKind kind = kindOf(n.func);
+            if (flow.reachable && kind != ValueKind.UNKNOWN && kind != ValueKind.FUNCTION) {
+                result.nonCallable.add(n);
+            }
+            n.traverse(this);
+            return null;
+        }
+
+        @Override
+        public Object visitSubscript(Subscript n) throws Exception {
+            ValueKind kind = kindOf(n.value);
+            boolean mutation = n.ctx != Name.Load;
+            if (flow.reachable && (kind == ValueKind.FUNCTION || kind == ValueKind.NUMBER
+                    || kind == ValueKind.NONE || (mutation && kind == ValueKind.IMMUTABLE_SEQUENCE))) {
+                if (!result.invalidOperations.contains(n)) result.invalidOperations.add(n);
+            }
+            n.traverse(this);
+            return null;
+        }
+
+        @Override
+        public Object visitAttribute(Attribute n) throws Exception {
+            if (flow.reachable && kindOf(n.value) == ValueKind.NONE
+                    && !n.attr.startsWith("__")) {
+                result.invalidOperations.add(n);
+            }
+            n.traverse(this);
+            return null;
+        }
+
+        /** A signature is usable only when the same definition reaches this call. */
+        FunctionDef signature(exprType expression) {
+            if (flow.dynamic || complexDepth != 0 || !(expression instanceof Name)) {
+                return null;
+            }
+            return flow.signatures.get(((Name) expression).id);
+        }
+
+        /** Match positional and named arguments; expanded arguments are unknown. */
+        boolean invalidArguments(Call call, argumentsType parameters) {
+            if (call.starargs != null || call.kwargs != null) {
+                return false;
+            }
+            int count = parameters.args.length;
+            if (call.args.length > count && parameters.vararg == null) {
+                return true;
+            }
+            boolean[] supplied = new boolean[count];
+            Arrays.fill(supplied, 0, Math.min(count, call.args.length), true);
+            Set<String> keywords = new HashSet<>();
+            for (keywordType keyword : call.keywords) {
+                if (!keywords.add(keyword.arg)) {
+                    return true;
+                }
+                int index = -1;
+                for (int i = 0; i < count; i++) {
+                    if (parameters.args[i] instanceof Name
+                            && keyword.arg.equals(((Name) parameters.args[i]).id)) {
+                        index = i;
+                        break;
                     }
-                    st.traverse(this);
-                } else if ( st instanceof Import ) {
-                    for ( aliasType a: ((Import) st).names ) {
-                        if ( a.asname!=null ) {
-                            this.addName( a.asname );
-                        } else {
-                            this.addName( a.name );
-                        }
+                }
+                if (index < 0) {
+                    if (parameters.kwarg == null) {
+                        return true;
                     }
-                    st.traverse(this);
-                    
-                } else if ( st instanceof Global ) {
-                    Global gst= (Global)st;
-                    for ( String s: gst.names ) {
-                        this.addName( s );
-                    }
-                    
-                } else if ( st instanceof FunctionDef ) {
-                    FunctionDef fd= (FunctionDef)st;
-                    this.addName( fd.name );
-                    for ( exprType att : fd.args.args ) {
-                        if ( att instanceof Name ) {
-                            this.addName( ((Name) att).id ); // TODO: This is silly, since we need to remove the name after the function.
-                        }
-                    }
-                    for ( stmtType sst : fd.body ) {
-                        handleStmtType(sst);
-                    }
-                    
-                } else if ( st instanceof ClassDef ) {
-                    ClassDef cld= (ClassDef)st;                    
-                    this.addName( cld.name );
-                    for ( exprType t : cld.bases ) {
-                        handleExprTypeRead(t);
-                    }
-                    for ( stmtType sst : cld.body ) {
-                        handleStmtType(sst);
-                    }
-                    
-                } else if ( st instanceof Assign ) {
-                    Assign ast= ((Assign) st);
-                    handleExprTypeRead(ast.value);
-                    logger.log(Level.FINER, "assignButNotRead={0}", this.assignButNotReadWarning);
-                    logger.log(Level.FINER, "reassignedBeforeRead={0}", this.reassignedBeforeReadWarning);
-                    for ( exprType t: ast.targets ) {
-                        handleExprTypeAssign(t);
-                    }
-                } else if ( st instanceof If ) {
-                    If ist= ((If) st);
-                    handleExprTypeRead(ist.test);
-                    
-                    Map<String,SimpleNode> beforeIf= new HashMap<>(this.assignButNotReadWarning);
-                    for ( stmtType sst: ist.body ) {
-                        handleStmtType(sst);
-                    }
-                    if ( ist.orelse!=null ) {
-                        Map<String,SimpleNode> afterIf= new HashMap<>(this.assignButNotReadWarning);
-                        List<String> ifClears= new ArrayList<>();
-                        for ( String n: beforeIf.keySet() ) {
-                            if ( !afterIf.containsKey(n) ) {
-                                ifClears.add(n);
-                            }
-                        }
-                        this.assignButNotReadWarning= beforeIf;
-                        Map<String,SimpleNode> beforeElse= new HashMap<>(this.assignButNotReadWarning);
-                        for ( stmtType sst: ist.orelse ) {
-                            handleStmtType(sst);
-                        }
-                        Map<String,SimpleNode> afterElse= new HashMap<>(this.assignButNotReadWarning);
-                        List<String> elseClears= new ArrayList<>();
-                        for ( String n: beforeElse.keySet() ) {
-                            if ( !afterElse.containsKey(n) ) {
-                                elseClears.add(n);
-                            }
-                        }
-                        this.assignButNotReadWarning.putAll(afterIf);
-                        for ( String n: ifClears ) {
-                            this.assignButNotReadWarning.remove(n);
-                        }
-                        for ( String n: elseClears ) {
-                            this.assignButNotReadWarning.remove(n);
-                        }
-                    }
-                } else if ( st instanceof For ) {
-                    For fst= ((For) st);
-                    handleExprTypeRead(fst.iter);
-                    handleExprTypeAssign(fst.target);
-                    for ( stmtType sst: fst.body ) {
-                        handleStmtType(sst);
-                    }
-                    if ( fst.orelse!=null ) {
-                        for ( stmtType sst: fst.orelse ) {
-                            handleStmtType(sst);
-                        }
-                    }
-                } else if ( st instanceof While ) {
-                    While fst= ((While) st);
-                    handleExprTypeRead(fst.test);
-                    for ( stmtType sst: fst.body ) {
-                        handleStmtType(sst);
-                    }
-                    handleExprTypeRead(fst.test);
                 } else {
-                    st.traverse(this);
+                    if (supplied[index]) {
+                        return true;
+                    }
+                    supplied[index] = true;
                 }
-            } catch (Exception ex) {
-                logger.log(Level.SEVERE, null, ex);
             }
+            for (int i = 0; i < count - parameters.defaults.length; i++) {
+                if (!supplied[i]) {
+                    return true;
+                }
+            }
+            return false;
         }
 
-        private void handleExprTypeRead( exprType t ) throws Exception {
-            if ( t instanceof Name ) {
-                visitName((Name)t);
-            } else if ( t instanceof ListComp ) {
-                visitListComp((ListComp)t);
-            } else if ( t instanceof BinOp ) {
-                BinOp bo= (BinOp)t;
-                handleExprTypeRead(bo.left);
-                handleExprTypeRead(bo.right);
-            } else {
-                t.traverse(this);
+        Integer literalLength(exprType expression) {
+            if (expression instanceof Tuple) {
+                return ((Tuple) expression).elts.length;
             }
+            if (expression instanceof org.python.parser.ast.List) {
+                return ((org.python.parser.ast.List) expression).elts.length;
+            }
+            return null;
         }
-        
-        private void handleExprTypeAssign( exprType t ) throws Exception {
-            if ( t instanceof Name ) {
-                String n= ((Name)t).id;
-                if ( definedNames.containsKey(n) ) {
-                    logger.finer("reassign name");
-                    this.reassignedFunctionCalls.put(n,t);
-                }
-                this.addName( n ); //  !!!! Why must I do this manually?!?!?
-                SimpleNode notRead= (SimpleNode)this.assignButNotReadWarning.get(n);
-                if ( notRead!=null ) {
-                    logger.log(Level.FINE, "reassignedBeforeReadWarning {0} line {1}", new Object[]{n, ((Name) t).beginLine});
-                    this.reassignedBeforeReadWarning.add( notRead );
-                }
-                this.assignButNotReadWarning.put( n, t );
-              
-            } else if ( t instanceof Tuple ) {
-                Tuple tuple= (Tuple)t;
-                for ( int i=0; i<tuple.elts.length; i++ ) {
-                    handleExprTypeAssign(tuple.elts[i]);
+
+        /** Initially infer return arity only for a final, straight-line return.
+         * Earlier control flow could return a different value or fall through. */
+        Integer tupleLength(exprType expression) {
+            Integer length = literalLength(expression);
+            if (length != null || !(expression instanceof Call)) {
+                return length;
+            }
+            FunctionDef definition = signature(((Call) expression).func);
+            if (definition == null || definition.body.length == 0) {
+                return null;
+            }
+            for (int i = 0; i < definition.body.length - 1; i++) {
+                stmtType statement = definition.body[i];
+                if (!(statement instanceof Assign || statement instanceof Expr
+                        || statement instanceof Pass)) {
+                    return null;
                 }
             }
-            t.traverse(this);
-        }
-        
-        
-        @Override
-        public Object visitName(Name node) throws Exception {
-            
-            logger.log(Level.FINER, "visitName line{0} {1} {2}", new Object[]{node.beginLine, node.id, Name.expr_contextTypeNames[node.ctx] });
-            if ( name.equals(node.id)) {
-                names.add(node);
-            }
-            
-            if ( node.ctx==Name.Store ) {
-                if ( assignButNotReadWarning.containsKey( node.id ) ) {
-                    reassignedBeforeReadWarning.add( assignButNotReadWarning.get(node.id) );
-                }
-                assignButNotReadWarning.put(node.id, node);
-                definedNames.put(node.id, node);
-            } else if ( node.ctx==Name.Load ) {
-                if ( assignButNotReadWarning.containsKey(node.id) ) {
-                    logger.log(Level.FINE, "assignedBeforeReadWarning use {0} line {1}", new Object[]{node.id, ((Name) node).beginLine});
-                }
-                assignButNotReadWarning.remove(node.id);
-                if ( !definedNames.containsKey( node.id ) ) {
-                    readButNotAssignedError.put(node.id,node);
-                }
-            }
-            
-            return node;
+            stmtType last = definition.body[definition.body.length - 1];
+            return last instanceof Return ? literalLength(((Return) last).value) : null;
         }
 
         @Override
-        public Object visitListComp(ListComp node) throws Exception {
-            for ( listcompType t : node.generators ) {
-                for ( exprType et: t.ifs ) {
-                    handleExprTypeRead(et);
-                }
-                handleExprTypeRead(t.iter);
-                handleExprTypeRead(t.target);
+        public Object visitExpr(Expr n) throws Exception {
+            if (flow.reachable && n.value instanceof Compare) {
+                result.discardedComparisons.add(n.value);
             }
-            handleExprTypeRead(node.elt);
-            return node;
-            
+            walk(n.value);
+            return null;
         }
 
+        /** Compare only literal string and integer keys, never evaluate expressions. */
         @Override
-        public Object visitCall(Call node) throws Exception {
-            if ( node.func instanceof Name ) {
-                String name= ((Name)node.func).id;
-                if ( reassignedFunctionCalls.containsKey(name) ) {
-                    reassignedFunctionCallWarning.add(reassignedFunctionCalls.get(name));
-                    reassignedFunctionCallWarning.add(node);
+        public Object visitDict(Dict n) throws Exception {
+            Set<Object> keys = new HashSet<>();
+            for (exprType key : n.keys) {
+                Object value = key instanceof Str ? ((Str) key).s : integerLiteral(key);
+                if (flow.reachable && value != null && !keys.add(value)) {
+                    result.duplicateKeys.add(key);
                 }
             }
-            return super.visitCall(node); //To change body of generated methods, choose Tools | Templates.
+            n.traverse(this);
+            return null;
+        }
+
+        /** Report the first statement of each unreachable tail. Loop exits are
+         * handled separately because the current flow model has no break edges. */
+        @Override
+        void walk(SimpleNode[] nodes) throws Exception {
+            if (nodes == null) {
+                return;
+            }
+            for (SimpleNode node : nodes) {
+                if (!flow.reachable && node instanceof stmtType) {
+                    result.unreachable.add(node);
+                    break;
+                }
+                walk(node);
+                if (node instanceof Break || node instanceof Continue) {
+                    // Do not propagate a loop-local exit beyond this statement list.
+                    int index = Arrays.asList(nodes).indexOf(node);
+                    if (index + 1 < nodes.length) {
+                        result.unreachable.add(nodes[index + 1]);
+                    }
+                    break;
+                }
+            }
+        }
+
+        Flow branch(Flow start, stmtType[] body) throws Exception {
+            flow = start.copy();
+            walk(body);
+            return flow;
+        }
+        @Override
+        public Object visitIf(If n) throws Exception {
+            walk(n.test);
+            Flow start = flow.copy();
+            Flow a = branch(start, n.body);
+            Flow b = branch(start, n.orelse);
+            flow = Flow.merge(a,b);
+            return null;
+        }
+        /** Return a small integer literal without evaluating any Python code. */
+        Long integerLiteral(exprType expression) {
+            if (expression instanceof Num) {
+                Object value = ((Num) expression).n;
+                if (value instanceof PyInteger) return (long) ((PyInteger) value).getValue();
+                if (value instanceof Integer) return ((Integer) value).longValue();
+            }
+            if (expression instanceof UnaryOp) {
+                UnaryOp unary = (UnaryOp) expression;
+                Long value = integerLiteral(unary.operand);
+                if (value != null && unary.op == UnaryOp.USub) return -value;
+                if (value != null && unary.op == UnaryOp.UAdd) return value;
+            }
+            return null;
+        }
+
+        /** Prove nonemptiness only for literals and unshadowed standard range calls. */
+        boolean nonempty(exprType expression) {
+            if (expression instanceof Tuple) return ((Tuple) expression).elts.length > 0;
+            if (expression instanceof org.python.parser.ast.List)
+                return ((org.python.parser.ast.List) expression).elts.length > 0;
+            if (expression instanceof Str) return !((Str) expression).s.isEmpty();
+            if (!(expression instanceof Call) || flow.dynamic) return false;
+            Call call = (Call) expression;
+            if (!(call.func instanceof Name)) return false;
+            String name = ((Name) call.func).id;
+            if (!("range".equals(name) || "xrange".equals(name)) || !predefined.contains(name)) return false;
+            for (Scope s = scope; s != null; s = s.parent) {
+                if (s.declarations.names.contains(name) || s.declarations.globals.contains(name)) return false;
+            }
+            if (call.starargs != null || call.kwargs != null || call.keywords.length != 0
+                    || call.args.length < 1 || call.args.length > 3) return false;
+            Long first = integerLiteral(call.args[0]);
+            Long stop = call.args.length == 1 ? first : integerLiteral(call.args[1]);
+            Long start = call.args.length == 1 ? Long.valueOf(0) : first;
+            Long step = call.args.length == 3 ? integerLiteral(call.args[2]) : Long.valueOf(1);
+            return start != null && stop != null && step != null
+                    && (step > 0 && start < stop || step < 0 && start > stop);
+        }
+
+        /** Early exits can bypass assignments. Be conservative until a full CFG exists. */
+        boolean hasEarlyExit(stmtType[] body) throws Exception {
+            final boolean[] found = {false};
+            new Walker() {
+                @Override
+                public Object visitBreak(Break n) {
+                    found[0] = true;
+                    return null;
+                }
+                @Override
+                public Object visitContinue(Continue n) {
+                    found[0] = true;
+                    return null;
+                }
+                @Override
+                public Object visitReturn(Return n) {
+                    found[0] = true;
+                    return null;
+                }
+                @Override
+                public Object visitRaise(Raise n) {
+                    found[0] = true;
+                    return null;
+                }
+                @Override
+                public Object visitFunctionDef(FunctionDef n) {
+                    return null;
+                }
+                @Override
+                public Object visitClassDef(ClassDef n) {
+                    return null;
+                }
+            }.walk(body);
+            return found[0];
         }
 
         @Override
-        protected Object unhandled_node(SimpleNode sn) throws Exception {
-            return sn;
-        }
 
+        public Object visitFor(For n) throws Exception {
+            walk(n.iter);
+            Flow start = flow.copy();
+            boolean guaranteed = nonempty(n.iter) && !hasEarlyExit(n.body);
+            protectReaching();
+            complexDepth++;
+            target(n.target, false);
+            walk(n.body);
+            complexDepth--;
+            // Unknown iterators may be empty; proven nonempty iterators need no zero-trip path.
+            if (!guaranteed) flow = Flow.merge(start, flow);
+            flow.signatures.clear();
+            flow.kinds.clear(); // Loop-carried types are not yet solved to a fixed point.
+            walk(n.orelse);
+            return null;
+        }
         @Override
-        public void traverse(SimpleNode sn) throws Exception {
-            sn.traverse(this);
+        public Object visitWhile(While n) throws Exception {
+            walk(n.test);
+            Flow start = flow.copy();
+            protectReaching();
+            complexDepth++;
+            walk(n.body);
+            complexDepth--;
+            flow = Flow.merge(start, flow);
+            flow.signatures.clear();
+            flow.kinds.clear();
+            walk(n.orelse);
+            return null;
         }
-
         @Override
-        public Object visitImport(Import node) throws Exception {
-            handleStmtType(node);
-            return super.visitImport(node); 
+        public Object visitReturn(Return n) throws Exception {
+            n.traverse(this);
+            protectReaching();
+            flow.reachable = false;
+            return null;
         }
-
         @Override
-        public Object visitImportFrom(ImportFrom node) throws Exception {
-            handleStmtType(node);
-            return super.visitImportFrom(node); 
+        public Object visitRaise(Raise n) throws Exception {
+            n.traverse(this);
+            protectReaching();
+            flow.reachable = false;
+            return null;
         }
-        
-        /**
-         * return the nodes where the name is used.
-         *
-         * @return
-         */
-        public List<SimpleNode> getNames() {
-            return this.names;
+        @Override
+        public Object visitTryExcept(TryExcept n) throws Exception {
+            Flow start = flow.copy();
+            protectReaching();
+            complexDepth++;
+            walk(n.body);
+            walk(n.orelse);
+            Flow merged = flow;
+            for (excepthandlerType h : n.handlers) {
+                flow = start.copy();
+                flow.dynamic = true;
+                // exception may occur anywhere in body
+                walk(h.type);
+                if (h.name != null) target(h.name, false);
+                walk(h.body);
+                flow.dynamic = start.dynamic;
+                merged = Flow.merge(merged, flow);
+            }
+            flow = merged;
+            complexDepth--;
+            return null;
         }
-        
-        /**
-         * return the nodes where a value is assigned but then never read.
-         * @return 
-         */
-        public List<SimpleNode> getAssignedButNotRead() {
-            ArrayList<SimpleNode> result= new ArrayList<>( this.reassignedBeforeReadWarning );
-            result.addAll( this.assignButNotReadWarning.values() ); 
+        @Override
+        public Object visitListComp(ListComp n) throws Exception {
+            Flow start = flow.copy();
+            protectReaching();
+            complexDepth++;
+            for (listcompType g : n.generators) {
+                walk(g.iter);
+                target(g.target, false);
+                walk(g.ifs);
+            }
+            walk(n.elt);
+            complexDepth--;
+            flow = Flow.merge(start, flow);
+            return null;
+        }
+        @Override
+        public Object visitImport(Import n) {
+            for (aliasType a : n.names) bind(imported(a,false), a, false);
+            return null;
+        }
+        @Override
+        public Object visitImportFrom(ImportFrom n) {
+            if (n.names.length == 0) flow.dynamic = true;
+            for (aliasType a : n.names) {
+                if ("*".equals(a.name)) flow.dynamic = true;
+                else bind(imported(a,true), a,false);
+            }
+            return null;
+        }
+        @Override
+        public Object visitExec(Exec n) throws Exception {
+            protectReaching();
+            n.traverse(this);
+            flow.dynamic = true;
+            return null;
+        }
+        // Avoid dead-store warnings where the current approximation cannot prove them.
+        void protectReaching() {
+            for (Set<SimpleNode> defs : flow.reaching.values()) scope.used.addAll(defs);
+        }
+        void finishScope() {
+            protectReaching();
+            if (flow.dynamic) scope.used.addAll(scope.overwritten);
+        }
+        /** Analyze a nested scope independently, then restore the enclosing flow. */
+        void nested(argumentsType args, stmtType[] body, exprType expression, boolean function) throws Exception {
+            Scope old = scope;
+            Flow saved = flow;
+            Declarations d = new Declarations();
+            d.walk(body);
+            d.walk(expression);
+            if (args != null) {
+                d.walk(args.args);
+                if (args.vararg != null) d.names.add(args.vararg);
+                if (args.kwarg != null) d.names.add(args.kwarg);
+            }
+            d.names.removeAll(d.globals);
+            scope = new Scope(old, d, function);
+            scopes.add(scope);
+            flow = new Flow();
+            if (args != null) {
+                for (exprType a : args.args) target(a, false);
+                if (args.vararg != null) bind(args.vararg,null,false);
+                if (args.kwarg != null) bind(args.kwarg,null,false);
+                scope.writes.clear();
+                // unused callback parameters are not warnings
+            }
+            walk(body);
+            walk(expression);
+            finishScope();
+            scope = old;
+            flow = saved;
+        }
+        @Override
+        public Object visitFunctionDef(FunctionDef n) throws Exception {
+            walk(n.args.defaults);
+            bind(n.name,null,false);
+            flow.kinds.put(n.name, ValueKind.FUNCTION);
+            flow.signatures.put(n.name, n);
+            nested(n.args,n.body,null,true);
+            return null;
+        }
+        @Override
+        public Object visitLambda(Lambda n) throws Exception {
+            walk(n.args.defaults);
+            nested(n.args,null,n.body,true);
+            return null;
+        }
+        @Override
+        public Object visitClassDef(ClassDef n) throws Exception {
+            walk(n.bases);
+            nested(null,n.body,null,false);
+            bind(n.name,null,false);
+            return null;
+        }
+        AnalysisResult run(Module module) throws Exception {
+            Declarations d = new Declarations();
+            d.walk(module.body);
+            scope = new Scope(null,d,false);
+            scopes.add(scope);
+            walk(module.body);
+            finishScope();
+            for (Scope s : scopes) for (Map.Entry<String,Set<SimpleNode>> e : s.writes.entrySet()) {
+                if (!s.reads.contains(e.getKey()) && !"result".equals(e.getKey()) && !e.getKey().startsWith("_"))
+                    result.unused.addAll(e.getValue());
+                else if (!s.external.contains(e.getKey()) && !"result".equals(e.getKey()) && !e.getKey().startsWith("_")) {
+                    for (SimpleNode node : e.getValue())
+                        if (s.overwritten.contains(node) && !s.used.contains(node)) result.unused.add(node);
+                }
+            }
             return result;
         }
-        
-        /**
-         * return the nodes which contain a symbol which has not been assigned.
-         * @return 
-         */
-        public List<SimpleNode> getReadButNotAssigned() {
-            return new ArrayList<>( this.readButNotAssignedError.values() );
-        }
-
-        private List<SimpleNode> getReassignedFunctionCalls() {
-            return new ArrayList<>( this.reassignedFunctionCallWarning );
-        }
     }
 
-    /**
-     * return any name which is used as a function call but has been reassigned.
-     * @param script the script code (not the filename).
-     * @param appContext true if application codes are loaded
-     * @param pwd null or the value of the working directory.
-     * @return 
-     */
-    public static List<SimpleNode> showReassignFunctionCall(String script, boolean appContext, String pwd ) {
-        Module n = (Module) org.python.core.parser.parse(script, "exec");
-        VisitNamesVisitorBase vb = new VisitNamesVisitorBase("");
-        if ( pwd!=null ) {
-            vb.addName("PWD");
-        }
-        for (stmtType st : n.body) {
-            vb.handleStmtType(st);
-        }
-        return vb.getReassignedFunctionCalls();
+    private static Set<String> names(boolean appContext, String pwd) {
+        PySystemState.initialize();
+        Set<String> names = new HashSet<>();
+        PyObject keys = PySystemState.builtins.invoke("keys");
+        for (int i=0; i<keys.__len__(); i++) names.add(keys.__getitem__(i).toString());
+        if (appContext) names.addAll(AppNames.NAMES);
+        if (pwd != null) names.add("PWD");
+        return names;
     }
-    
-    /**
-     * return any node where a variable is assigned but then not later read.  This is 
-     * not an error, but is a nice way to flag suspicious code.
-     * @param script the script code (not the filename).
-     * @return 
-     */
-    public static List<SimpleNode> showWriteWithoutRead(String script) {
-        logger.log(Level.FINE, "# showWriteWithoutRead (script length={0})", script.length());
-        Module n = (Module) org.python.core.parser.parse(script, "exec");
-        VisitNamesVisitorBase vb = new VisitNamesVisitorBase("");
-        for (stmtType st : n.body) {
-            logger.log(Level.FINER, "line {0}", st.beginLine);
-            vb.handleStmtType( st );
-        }
-        return vb.getAssignedButNotRead();
-    }
-
-    /**
-     * return any node where a name is read but has not been assigned.  This is an
-     * error which would show when the code is run.
-     * @param script the script code (not the filename).
-     * @param appContext true if application codes are loaded
-     * @param pwd null or the value of the working directory.
-     * @return 
-     */
-    public static List<SimpleNode> showReadButNotAssigned(String script, boolean appContext, String pwd ) {
-        Module n = (Module) org.python.core.parser.parse(script, "exec");
-        VisitNamesVisitorBase vb = new VisitNamesVisitorBase("");
-        if ( pwd!=null ) {
-            vb.addName("PWD");
-        }
-        for (stmtType st : n.body) {
-            vb.handleStmtType(st);
-        }
-        return vb.getReadButNotAssigned();
-    }
-    
-    /**
-     * get the nodes where the symbol is used.
-     *
-     * @param script the jython script which is parsed.
-     * @param symbol the symbol to look for, a Jython name
-     * @return the AST nodes which contain location information.
-     */
-    public static List<SimpleNode> showUsage(String script, String symbol) {
-        Module n = (Module) org.python.core.parser.parse(script, "exec");
-        VisitNamesVisitorBase vb = new VisitNamesVisitorBase(symbol);
-        for (stmtType st : n.body) {
+    private static class AppNames {
+        static final Set<String> FUNCTIONS = new HashSet<>();
+        static final Set<String> NAMES = load();
+        static Set<String> load() {
+            Set<String> names = new HashSet<>(Arrays.asList("dom","monitor","plotx","plot","dataset","annotation"));
             try {
-                st.traverse(vb);
-            } catch (Exception ex) {
-                logger.log(Level.SEVERE, null, ex);
-            }
-        }
-        List<SimpleNode> usages= vb.getNames();
-        usages.forEach((use) -> {
-            int start= Utilities.getOffsetForLineNumber( script, use.beginLine-1 ); 
-            int stop= Utilities.getOffsetForLineNumber( script, use.beginLine );
-            String theLine= script.substring( start, stop );
-            String theWord= theLine.substring( use.beginColumn-1, (use.beginColumn-1)+symbol.length() );
-            if (!theWord.equals(symbol)) {
-                logger.info("That bug with the parens has happened");
-                int shift= theLine.indexOf(symbol,use.beginColumn-1) - (use.beginColumn-1);
-                if (shift>0) {
-                    use.beginColumn += shift;
+                InteractiveInterpreter interp = JythonUtil.createInterpreter(true);
+                if (Util.isLegacyImports()) {
+                    try (InputStream in = JythonUtil.class.getResourceAsStream("/appContextImports2025.py")) {
+                        if (in != null) interp.execfile(in,"/appContextImports2025.py");
+                    }
                 }
+                PyObject keys = interp.getLocals().invoke("keys");
+                for (int i = 0; i < keys.__len__(); i++) {
+                    PyObject key = keys.__getitem__(i);
+                    names.add(key.toString());
+                    PyObject value = interp.getLocals().__finditem__(key);
+                    if (value instanceof PyFunction || value instanceof PyBuiltinFunction
+                            || value instanceof PyReflectedFunction) {
+                        FUNCTIONS.add(key.toString());
+                    }
+                }
+            }  catch (Exception ex) {
+                throw new IllegalStateException("Cannot initialize Autoplot symbols",ex);
             }
-        });
-        
-        return usages;
-        
+            return names;
+        }
+    }
+    public static AnalysisResult analyze(String script, Set<String> predefined) {
+        return analyze(script, predefined, new HashSet<>(Arrays.asList("zeros", "range", "xrange", "plot")));
     }
 
+    /** Explicit function inventory for callers that supply their own namespace. */
+    public static AnalysisResult analyze(String script, Set<String> predefined, Set<String> functions) {
+        Module module = (Module) org.python.core.parser.parse(script,"exec");
+        try {
+            return new Analyzer(predefined, functions).run(module);
+        }
+        catch (Exception ex) {
+            throw new IllegalStateException("Static analysis failed",ex);
+        }
+    }
+    private static Set<String> functionNames(boolean appContext) {
+        Set<String> functions = new HashSet<>();
+        PyObject keys = PySystemState.builtins.invoke("keys");
+        for (int i = 0; i < keys.__len__(); i++) {
+            PyObject key = keys.__getitem__(i);
+            if (PySystemState.builtins.__finditem__(key) instanceof PyBuiltinFunction) {
+                functions.add(key.toString());
+            }
+        }
+        if (appContext) functions.addAll(AppNames.FUNCTIONS);
+        return functions;
+    }
+
+    public static List<SimpleNode> showReadButNotAssigned(String script, boolean appContext, String pwd) {
+        return analyze(script,names(appContext,pwd),functionNames(appContext)).undefined;
+    }
+    public static List<SimpleNode> showReassignFunctionCall(String script, boolean appContext, String pwd) {
+        AnalysisResult result = analyze(script, names(appContext,pwd), functionNames(appContext));
+        // The legacy editor has no separate invalid-operation channel.
+        List<SimpleNode> nodes = new ArrayList<>(result.nonCallable);
+        nodes.addAll(result.invalidOperations);
+        nodes.addAll(result.discardedComparisons);
+        nodes.addAll(result.duplicateKeys);
+        nodes.addAll(result.unreachable);
+        nodes.addAll(result.argumentErrors);
+        nodes.addAll(result.unpackingErrors);
+        return nodes;
+    }
+    public static List<SimpleNode> showWriteWithoutRead(String script) {
+        return analyze(script,names(true,null),functionNames(true)).unused;
+    }
+    public static List<SimpleNode> showUsage(String script, final String symbol) {
+        final List<SimpleNode> found = new ArrayList<>();
+        Module module = (Module) org.python.core.parser.parse(script,"exec");
+        try {
+            new Walker() {
+                @Override
+                public Object visitName(Name n) {
+                    if (symbol.equals(n.id)) found.add(n);
+                    return null;
+                }
+            }.walk(module);
+        }  catch (Exception ex) {
+            throw new IllegalStateException(ex);
+        }
+        return found;
+    }
 }

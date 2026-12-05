@@ -497,33 +497,66 @@ public class JythonUtil {
      */
     public static boolean pythonLint(LineNumberReader reader, List<String> errs) throws IOException {
 
-        StringBuilder build= new StringBuilder();
+        StringBuilder build = new StringBuilder();
         String line;
-        while ( ( line= reader.readLine() )!=null ) {
-            build.append(line).append("\n");  
-        }
-        
-        String script= build.toString();
-        
-        List<SimpleNode> ll= StaticCodeAnalysis.showReassignFunctionCall( script, true, null );
-        
-        for ( int i=0; i<ll.size(); i++ ) {
-            SimpleNode n= ll.get(i);
-            if ( n instanceof Name ) {
-                errs.add( String.format( "%d:%s", n.beginLine, ((Name)n).id ) );
-            } else {
-                exprType f=  ((Call)n).func ;
-                if ( f instanceof Name ) {
-                    errs.add( String.format( "%d:%s", n.beginLine, ((Name)f).id) );
-                } else {
-                    errs.add( String.format( "%d:%s", n.beginLine, f.toString() ) );
-                }
-            }
-        }
-        
-        
-        return !errs.isEmpty();
 
+        while ((line = reader.readLine()) != null) {
+            build.append(line).append("\n");
+        }
+
+        String script = build.toString();
+
+        List<SimpleNode> nodes =
+                StaticCodeAnalysis.showReassignFunctionCall(
+                        script, true, null);
+
+        for (SimpleNode node : nodes) {
+            String message;
+
+            // Preserve the original behavior for names and function calls.
+            if (node instanceof Name) {
+                message = ((Name) node).id;
+
+            } else if (node instanceof Call) {
+                exprType function = ((Call) node).func;
+
+                if (function instanceof Name) {
+                    message = ((Name) function).id;
+                } else {
+                    message = function.toString();
+                }
+
+            // Handle the additional diagnostics introduced by the
+            // new static code analyzer.
+            } else if (node instanceof Subscript) {
+                message = "Invalid subscript or item assignment";
+
+            } else if (node instanceof Attribute) {
+                message = "Invalid attribute access";
+
+            } else if (node instanceof org.python.parser.ast.Tuple) {
+                message = "Incorrect tuple unpacking";
+
+            } else if (node instanceof org.python.parser.ast.List) {
+                message = "Incorrect list unpacking";
+
+            } else if (node instanceof Compare) {
+                message = "Comparison result is discarded";
+
+            } else if (node instanceof Dict) {
+                message = "Duplicate dictionary key";
+
+            } else {
+                // Future diagnostic node types must not cause linting
+                // to fail or prevent the script from being executed.
+                message = "Suspicious code: "
+                        + node.getClass().getSimpleName();
+            }
+
+            errs.add(String.format("%d:%s", node.beginLine, message));
+        }
+
+        return !errs.isEmpty();
     }
 
     private static boolean haveloadedAdapters = false;
