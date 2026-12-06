@@ -17,6 +17,9 @@ import org.python.util.InteractiveInterpreter;
 
 /** Conservative static analysis for the Jython 2.2 AST. Never executes user code. */
 public class StaticCodeAnalysis {
+    private static final String VERSION = "0.7";
+
+    public static String getVersion() { return VERSION; }
     /** Null-safe traversal helpers for the original Jython AST visitor. */
     private static abstract class Walker extends VisitorBase {
         @Override
@@ -189,6 +192,11 @@ public class StaticCodeAnalysis {
         final Set<String> predefined;
         final Set<String> functions;
         final Map<String, List<Method>> javaFunctions;
+        final Map<String, JavaValue> initialTypes = new HashMap<>();
+        final Map<String, Class<?>> returnHints = new HashMap<>();
+        exprType query;
+        int queryLine, queryColumn;
+        Class<?> queryResult;
         final Map<Class<?>, Method[]> methodCache = new HashMap<>();
         final List<Scope> scopes = new ArrayList<>();
         Scope scope;
@@ -384,7 +392,7 @@ public class StaticCodeAnalysis {
             for (Method m : methods) {
                 Class<?>[] p = m.getParameterTypes();
                 boolean special = p.length > 0 && p[0] == PyObject[].class;
-                if (special || m.isVarArgs() || p.length == call.args.length) {
+                if (special || (m.isVarArgs() ? call.args.length >= p.length - 1 : p.length == call.args.length)) {
                     matches.add(m);
                 }
             }
@@ -425,8 +433,17 @@ public class StaticCodeAnalysis {
         }
 
         JavaValue javaValue(exprType expression) {
-            if (flow.dynamic || complexDepth != 0 || !flow.reachable) return null;
-            if (expression instanceof Name) return flow.javaValues.get(((Name) expression).id);
+            if (flow.dynamic || !flow.reachable) return null;
+            if (expression instanceof Name) {
+                String name = ((Name) expression).id;
+                JavaValue value = flow.javaValues.get(name);
+                return value != null ? value : unshadowed(name) ? initialTypes.get(name) : null;
+            }
+            if (expression instanceof Subscript) {
+                JavaValue receiver = javaValue(((Subscript) expression).value);
+                if (receiver != null && receiver.type.isArray()) return instanceType(receiver.type.getComponentType());
+                if (receiver != null && receiver.type.getName().equals("org.das2.qds.QDataSet")) return receiver;
+            }
             if (expression instanceof Attribute) {
                 Attribute a = (Attribute) expression;
                 JavaValue receiver = javaValue(a.value);
@@ -454,6 +471,10 @@ public class StaticCodeAnalysis {
             }
             if (!(expression instanceof Call)) return null;
             Call call = (Call) expression;
+            if (call.func instanceof Name) {
+                String name = ((Name) call.func).id;
+                if (unshadowed(name) && returnHints.containsKey(name)) return instanceType(returnHints.get(name));
+            }
             if (!simpleCall(call)) return null;
             JavaValue constructor = javaValue(call.func);
             if (constructor != null && constructor.classReference) {
@@ -473,7 +494,7 @@ public class StaticCodeAnalysis {
             // Primitive and Python wrapper results have Python rather than Java semantics.
             if (type == null || type.isPrimitive() || type == Object.class
                     || type == String.class || PyObject.class.isAssignableFrom(type)
-                    || type.isArray() || Number.class.isAssignableFrom(type)
+                    || Number.class.isAssignableFrom(type)
                     || type == Boolean.class || type == Character.class) return null;
             return new JavaValue(type, false);
         }
@@ -482,6 +503,12 @@ public class StaticCodeAnalysis {
          * may supply them. Do not diagnose Python special methods or bean callables. */
         void checkJavaCall(Call call) {
             if (flow.dynamic || complexDepth != 0 || !flow.reachable || !simpleCall(call)) return;
+            if (call.func instanceof Name) {
+                List<Method> overloads = callMethods(call);
+                if (overloads != null && !overloads.isEmpty() && candidates(call, overloads).isEmpty()) {
+                    result.javaDiagnostics.add(new JavaDiagnostic(call, "No declared overload accepts " + call.args.length + " positional arguments"));
+                }
+            }
             if (call.func instanceof Attribute) {
                 Attribute a = (Attribute) call.func;
                 if (a.attr.startsWith("__")) return;
@@ -630,6 +657,10 @@ public class StaticCodeAnalysis {
                     result.unreachable.add(node);
                     break;
                 }
+                if (query != null && node instanceof stmtType && (node.beginLine > queryLine
+                        || (node.beginLine == queryLine && node.beginColumn >= queryColumn))) {
+                    captureQuery();
+                }
                 walk(node);
                 if (node instanceof Break || node instanceof Continue) {
                     // Do not propagate a loop-local exit beyond this statement list.
@@ -640,6 +671,25 @@ public class StaticCodeAnalysis {
                     break;
                 }
             }
+        }
+
+        void captureQuery() {
+            JavaValue value = javaValue(query);
+            queryResult = value == null ? null : value.type;
+            if (queryResult == null && query instanceof Call) {
+                Call call = (Call) query;
+                List<Method> overloads = callMethods(call);
+                if (overloads != null && simpleCall(call)) {
+                    for (Method method : candidates(call, overloads)) {
+                        if (queryResult != null && queryResult != method.getReturnType()) {
+                            queryResult = null;
+                            break;
+                        }
+                        queryResult = method.getReturnType();
+                    }
+                }
+            }
+            throw new QueryComplete();
         }
 
         Flow branch(Flow start, stmtType[] body) throws Exception {
@@ -790,6 +840,14 @@ public class StaticCodeAnalysis {
             Flow merged = flow;
             for (excepthandlerType h : n.handlers) {
                 flow = start.copy();
+                Declarations modified = new Declarations();
+                modified.walk(n.body);
+                for (String name : modified.names) {
+                    flow.javaValues.remove(name);
+                    flow.kinds.remove(name);
+                    flow.nonCallable.remove(name);
+                    flow.signatures.remove(name);
+                }
                 flow.dynamic = true;
                 // exception may occur anywhere in body
                 walk(h.type);
@@ -908,6 +966,7 @@ public class StaticCodeAnalysis {
             scope = new Scope(null,d,false);
             scopes.add(scope);
             walk(module.body);
+            if (query != null) captureQuery();
             finishScope();
             for (Scope s : scopes) for (Map.Entry<String,Set<SimpleNode>> e : s.writes.entrySet()) {
                 if (!s.reads.contains(e.getKey()) && !"result".equals(e.getKey()) && !e.getKey().startsWith("_"))
@@ -921,48 +980,165 @@ public class StaticCodeAnalysis {
         }
     }
 
-    private static Set<String> names(boolean appContext, String pwd) {
-        PySystemState.initialize();
-        Set<String> names = new HashSet<>();
-        PyObject keys = PySystemState.builtins.invoke("keys");
-        for (int i=0; i<keys.__len__(); i++) names.add(keys.__getitem__(i).toString());
-        if (appContext) names.addAll(AppNames.NAMES);
-        if (pwd != null) names.add("PWD");
-        return names;
+    /** Metadata only: no interpreter or application instance is retained. */
+    public static final class ScriptEnvironment {
+        private final Set<String> names = new HashSet<>();
+        private final Set<String> functions = new HashSet<>();
+        private final Map<String, List<Method>> methods = new HashMap<>();
+        private final Map<String, JavaValue> types = new HashMap<>();
+        private final Map<String, Class<?>> returnHints = new HashMap<>();
+
+        public Set<String> getNames() {
+            return Collections.unmodifiableSet(names);
+        }
+        public List<Method> getMethods(String name) {
+            return Collections.unmodifiableList(methods.getOrDefault(name, Collections.emptyList()));
+        }
+        public void addType(String name, Class<?> type) {
+            names.add(name);
+            types.put(name, new JavaValue(type, false));
+        }
+        /** Mirror the application factory's declared-method export rules. */
+        public void addScriptContext(Class<?> type) {
+            Set<String> existing = new HashSet<>(names);
+            for (Method method : type.getDeclaredMethods()) {
+                String name = method.getName();
+                if (!Modifier.isPublic(method.getModifiers()) || name.startsWith("_")
+                        || name.equals("hashCode") || existing.contains(name)) continue;
+                names.add(name);
+                functions.add(name);
+                methods.computeIfAbsent(name, k -> new ArrayList<>()).add(method);
+            }
+        }
+        /** Explicit adapter contract for Java commands returning a generic PyObject. */
+        public void addReturnHint(String name, Class<?> type) {
+            names.add(name);
+            functions.add(name);
+            returnHints.put(name, type);
+        }
     }
-    private static class AppNames {
-        static final Set<String> FUNCTIONS = new HashSet<>();
-        static final Map<String, List<Method>> JAVA_FUNCTIONS = new HashMap<>();
-        static final Set<String> NAMES = load();
-        static Set<String> load() {
-            Set<String> names = new HashSet<>(Arrays.asList("dom","monitor","plotx","plot","dataset","annotation"));
-            try {
-                InteractiveInterpreter interp = JythonUtil.createInterpreter(true);
-                if (Util.isLegacyImports()) {
-                    try (InputStream in = JythonUtil.class.getResourceAsStream("/appContextImports2025.py")) {
-                        if (in != null) interp.execfile(in,"/appContextImports2025.py");
-                    }
+
+    public static ScriptEnvironment describeEnvironment(org.python.util.PythonInterpreter interp) {
+        ScriptEnvironment env = new ScriptEnvironment();
+        PySystemState.initialize();
+        collectSymbols(env, PySystemState.builtins);
+        collectSymbols(env, interp.getLocals());
+        return env;
+    }
+
+    private static void collectSymbols(ScriptEnvironment env, PyObject dictionary) {
+        PyObject keys = dictionary.invoke("keys");
+        for (int i = 0; i < keys.__len__(); i++) {
+            PyObject key = keys.__getitem__(i);
+            String name = key.toString();
+            PyObject value = dictionary.__finditem__(key);
+            env.names.add(name);
+            env.functions.remove(name);
+            env.methods.remove(name);
+            env.types.remove(name);
+            if (value instanceof PyMethod) value = ((PyMethod) value).im_func;
+            if (value instanceof PyFunction || value instanceof PyBuiltinFunction || value instanceof PyReflectedFunction) {
+                env.functions.add(name);
+                if (value instanceof PyReflectedFunction) {
+                    env.methods.put(name, reflectedMethods((PyReflectedFunction) value));
                 }
-                PyObject keys = interp.getLocals().invoke("keys");
-                for (int i = 0; i < keys.__len__(); i++) {
-                    PyObject key = keys.__getitem__(i);
-                    names.add(key.toString());
-                    PyObject value = interp.getLocals().__finditem__(key);
-                    if (value instanceof PyFunction || value instanceof PyBuiltinFunction
-                            || value instanceof PyReflectedFunction) {
-                        FUNCTIONS.add(key.toString());
-                        if (value instanceof PyReflectedFunction) {
-                            List<Method> methods = reflectedMethods((PyReflectedFunction) value);
-                            if (!methods.isEmpty()) JAVA_FUNCTIONS.put(key.toString(), methods);
+            } else if (value instanceof PyJavaClass) {
+                Object type = value.__tojava__(Class.class);
+                if (type instanceof Class) env.types.put(name, new JavaValue((Class<?>) type, true));
+                env.functions.add(name);
+            } else if (value instanceof PyJavaInstance) {
+                Object instance = value.__tojava__(Object.class);
+                if (instance != null && instance != Py.NoConversion) {
+                    Class<?> type = instance.getClass();
+                    env.addType(name, type);
+                    for (Method method : type.getMethods()) {
+                        if (method.getName().equals("__call__")) {
+                            env.functions.add(name);
+                            env.methods.computeIfAbsent(name, k -> new ArrayList<>()).add(method);
                         }
                     }
                 }
-            }  catch (Exception ex) {
-                throw new IllegalStateException("Cannot initialize Autoplot symbols",ex);
+            } else if (value != null && value.getClass().getName().startsWith("org.autoplot.")) {
+                // DatasetCommand and related commands extend PyObject directly.
+                for (Method method : value.getClass().getDeclaredMethods()) {
+                    if (Modifier.isPublic(method.getModifiers()) && method.getName().equals("__call__")) {
+                        env.functions.add(name);
+                        env.methods.computeIfAbsent(name, k -> new ArrayList<>()).add(method);
+                    }
+                }
             }
-            return names;
         }
     }
+
+    private static final Map<String, ScriptEnvironment> ENVIRONMENTS = new HashMap<>();
+
+    public static synchronized void clearEnvironmentCache() { ENVIRONMENTS.clear(); }
+
+    public static synchronized ScriptEnvironment getEnvironment(boolean appContext) {
+        String key = appContext + ":" + Util.isLegacyImports();
+        ScriptEnvironment cached = ENVIRONMENTS.get(key);
+        if (cached != null) return cached;
+        try {
+            InteractiveInterpreter interp = JythonUtil.createInterpreter(true);
+            if (appContext && Util.isLegacyImports()) {
+                try (InputStream in = StaticCodeAnalysis.class.getResourceAsStream("/appContextImports2025.py")) {
+                    if (in != null) interp.execfile(in, "/appContextImports2025.py");
+                }
+            }
+            if (!appContext) {
+                try (InputStream in = StaticCodeAnalysis.class.getResourceAsStream("/autoplot2025.py")) {
+                    if (in != null) {
+                        interp.exec("import autoplot2025 as autoplot");
+                        interp.execfile(in, "/autoplot2025.py");
+                    }
+                }
+            }
+            ScriptEnvironment env = describeEnvironment(interp);
+            // These are adapter return contracts, not a fallback symbol inventory.
+            Class<?> qds = loadType("org.das2.qds.QDataSet");
+            if (qds != null) {
+                for (String name : Arrays.asList("dataset", "getDataSet")) {
+                    if (env.names.contains(name)) env.addReturnHint(name, qds);
+                }
+            }
+            if (appContext) {
+                // Optional application classes: no compile-time dependency on Autoplot.
+                addOptionalType(env, "dom", "org.autoplot.dom.Application");
+                addOptionalCommand(env, "plot", "external.PlotCommand");
+                addOptionalCommand(env, "plotx", "external.PlotCommand");
+                addOptionalCommand(env, "annotation", "external.AnnotationCommand");
+                addOptionalCommand(env, "fixLayout", "external.FixLayoutCommand");
+                Class<?> context = loadType("org.autoplot.ScriptContext2023");
+                if (context != null) {
+                    env.addType("scriptContext", context);
+                    env.addScriptContext(context);
+                }
+            }
+            ENVIRONMENTS.put(key, env);
+            return env;
+        } catch (Exception ex) {
+            throw new IllegalStateException("Cannot initialize Autoplot symbols", ex);
+        }
+    }
+
+    private static Class<?> loadType(String name) {
+        try { return Class.forName(name, false, StaticCodeAnalysis.class.getClassLoader()); }
+        catch (ClassNotFoundException | LinkageError | SecurityException ex) { return null; }
+    }
+    private static void addOptionalType(ScriptEnvironment env, String name, String className) {
+        Class<?> type = loadType(className);
+        if (type != null) env.addType(name, type);
+    }
+    private static void addOptionalCommand(ScriptEnvironment env, String name, String className) {
+        Class<?> type = loadType(className);
+        if (type == null) return;
+        env.addType(name, type);
+        env.functions.add(name);
+        List<Method> methods = new ArrayList<>();
+        for (Method method : type.getMethods()) if (method.getName().equals("__call__")) methods.add(method);
+        env.methods.put(name, methods);
+    }
+
     /** Jython 2.2 exposes overload entries through a package-private class.
      * If metadata is inaccessible, leave the function's return type unknown. */
     private static List<Method> reflectedMethods(PyReflectedFunction function) {
@@ -974,7 +1150,7 @@ public class StaticCodeAnalysis {
                 Field data = entry.getClass().getField("data");
                 data.setAccessible(true);
                 Object value = data.get(entry);
-                if (!(value instanceof Method) || !Modifier.isStatic(((Method) value).getModifiers())) {
+                if (!(value instanceof Method)) {
                     return Collections.emptyList();
                 }
                 methods.add((Method) value);
@@ -986,8 +1162,45 @@ public class StaticCodeAnalysis {
     }
 
     public static AnalysisResult analyze(String script, boolean appContext, String pwd) {
-        return analyze(script, names(appContext, pwd), functionNames(appContext),
-                appContext ? AppNames.JAVA_FUNCTIONS : Collections.emptyMap());
+        return analyze(script, getEnvironment(appContext), pwd);
+    }
+
+    private static Analyzer analyzer(ScriptEnvironment env, String pwd) {
+        Set<String> names = new HashSet<>(env.names);
+        if (pwd != null) names.add("PWD");
+        Analyzer analyzer = new Analyzer(names, env.functions, env.methods);
+        analyzer.initialTypes.putAll(env.types);
+        analyzer.returnHints.putAll(env.returnHints);
+        return analyzer;
+    }
+
+    public static AnalysisResult analyze(String script, ScriptEnvironment env, String pwd) {
+        try {
+            return analyzer(env, pwd).run((Module) org.python.core.parser.parse(script, "exec"));
+        } catch (Exception ex) { throw new IllegalStateException("Static analysis failed", ex); }
+    }
+
+    private static final class QueryComplete extends RuntimeException { }
+
+    /** Query a Java expression before a statement at a one-based source position.
+     * Requires a syntactically complete script. Unknown or ambiguous types return null. */
+    public static Class<?> getInferredType(String script, String expression, int line, int column,
+            ScriptEnvironment env) {
+        Analyzer analyzer = analyzer(env, null);
+        Module expr = (Module) org.python.core.parser.parse(expression + "\n", "exec");
+        if (expr.body.length != 1 || !(expr.body[0] instanceof Expr)) return null;
+        analyzer.query = ((Expr) expr.body[0]).value;
+        analyzer.queryLine = line;
+        analyzer.queryColumn = column;
+        try { analyzer.run((Module) org.python.core.parser.parse(script, "exec")); }
+        catch (QueryComplete done) { return analyzer.queryResult; }
+        catch (Exception ex) { throw new IllegalStateException("Type query failed", ex); }
+        return analyzer.queryResult;
+    }
+
+    public static Class<?> getInferredType(String script, String expression, int line, int column,
+            boolean appContext) {
+        return getInferredType(script, expression, line, column, getEnvironment(appContext));
     }
 
     public static AnalysisResult analyze(String script, Set<String> predefined) {
@@ -1009,21 +1222,8 @@ public class StaticCodeAnalysis {
             throw new IllegalStateException("Static analysis failed",ex);
         }
     }
-    private static Set<String> functionNames(boolean appContext) {
-        Set<String> functions = new HashSet<>();
-        PyObject keys = PySystemState.builtins.invoke("keys");
-        for (int i = 0; i < keys.__len__(); i++) {
-            PyObject key = keys.__getitem__(i);
-            if (PySystemState.builtins.__finditem__(key) instanceof PyBuiltinFunction) {
-                functions.add(key.toString());
-            }
-        }
-        if (appContext) functions.addAll(AppNames.FUNCTIONS);
-        return functions;
-    }
-
     public static List<SimpleNode> showReadButNotAssigned(String script, boolean appContext, String pwd) {
-        return analyze(script,names(appContext,pwd),functionNames(appContext)).undefined;
+        return analyze(script,appContext,pwd).undefined;
     }
     public static List<SimpleNode> showReassignFunctionCall(String script, boolean appContext, String pwd) {
         AnalysisResult result = analyze(script, appContext, pwd);
@@ -1039,7 +1239,7 @@ public class StaticCodeAnalysis {
         return nodes;
     }
     public static List<SimpleNode> showWriteWithoutRead(String script) {
-        return analyze(script,names(true,null),functionNames(true)).unused;
+        return analyze(script,true,null).unused;
     }
     public static List<SimpleNode> showUsage(String script, final String symbol) {
         final List<SimpleNode> found = new ArrayList<>();
