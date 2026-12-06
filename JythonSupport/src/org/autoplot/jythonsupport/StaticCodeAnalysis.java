@@ -17,9 +17,11 @@ import org.python.util.InteractiveInterpreter;
 
 /** Conservative static analysis for the Jython 2.2 AST. Never executes user code. */
 public class StaticCodeAnalysis {
-    private static final String VERSION = "0.7";
+    private static final String VERSION = "0.8";
 
     public static String getVersion() { return VERSION; }
+    public enum ScriptContext { APPLICATION, DATA_SOURCE }
+
     /** Null-safe traversal helpers for the original Jython AST visitor. */
     private static abstract class Walker extends VisitorBase {
         @Override
@@ -194,6 +196,7 @@ public class StaticCodeAnalysis {
         final Map<String, List<Method>> javaFunctions;
         final Map<String, JavaValue> initialTypes = new HashMap<>();
         final Map<String, Class<?>> returnHints = new HashMap<>();
+        ScriptContext context = ScriptContext.APPLICATION;
         exprType query;
         int queryLine, queryColumn;
         Class<?> queryResult;
@@ -417,6 +420,13 @@ public class StaticCodeAnalysis {
             JavaValue receiver = javaValue(attr.value);
             if (receiver == null) return null;
             List<Method> all = methods(receiver.type);
+            if (all != null && !receiver.classReference) {
+                all = new ArrayList<>(all);
+                for (Class<?> subtype : compatibleSubtypes(receiver.type)) {
+                    List<Method> extra = methods(subtype);
+                    if (extra != null) all.addAll(extra);
+                }
+            }
             if (all == null) return null;
             List<Method> matching = new ArrayList<>();
             for (Method m : all) {
@@ -442,7 +452,7 @@ public class StaticCodeAnalysis {
             if (expression instanceof Subscript) {
                 JavaValue receiver = javaValue(((Subscript) expression).value);
                 if (receiver != null && receiver.type.isArray()) return instanceType(receiver.type.getComponentType());
-                if (receiver != null && receiver.type.getName().equals("org.das2.qds.QDataSet")) return receiver;
+                if (receiver != null && isDataSet(receiver.type)) return instanceType(loadType("org.das2.qds.QDataSet"));
             }
             if (expression instanceof Attribute) {
                 Attribute a = (Attribute) expression;
@@ -967,13 +977,27 @@ public class StaticCodeAnalysis {
             scopes.add(scope);
             walk(module.body);
             if (query != null) captureQuery();
+            // Only final, definitely dataset-valued module bindings are outputs.
+            Set<SimpleNode> outputs = new HashSet<>();
+            if (context == ScriptContext.DATA_SOURCE) {
+                for (Map.Entry<String, JavaValue> e : flow.javaValues.entrySet()) {
+                    if (flow.defined.contains(e.getKey()) && !e.getValue().classReference
+                            && isDataSet(e.getValue().type)) {
+                        outputs.addAll(flow.reaching.getOrDefault(e.getKey(), Collections.emptySet()));
+                    }
+                }
+            }
             finishScope();
             for (Scope s : scopes) for (Map.Entry<String,Set<SimpleNode>> e : s.writes.entrySet()) {
-                if (!s.reads.contains(e.getKey()) && !"result".equals(e.getKey()) && !e.getKey().startsWith("_"))
-                    result.unused.addAll(e.getValue());
-                else if (!s.external.contains(e.getKey()) && !"result".equals(e.getKey()) && !e.getKey().startsWith("_")) {
-                    for (SimpleNode node : e.getValue())
-                        if (s.overwritten.contains(node) && !s.used.contains(node)) result.unused.add(node);
+                String name = e.getKey();
+                if (name.startsWith("_")) continue;
+                for (SimpleNode node : e.getValue()) {
+                    if (s == scope && outputs.contains(node)) continue;
+                    // Preserve the historical special treatment of result, except for dead stores.
+                    boolean unread = !s.reads.contains(name) && !"result".equals(name);
+                    boolean dead = !s.external.contains(name) && s.overwritten.contains(node)
+                            && !s.used.contains(node);
+                    if (unread || dead) result.unused.add(node);
                 }
             }
             return result;
@@ -982,11 +1006,20 @@ public class StaticCodeAnalysis {
 
     /** Metadata only: no interpreter or application instance is retained. */
     public static final class ScriptEnvironment {
+        private ScriptContext context = ScriptContext.APPLICATION;
         private final Set<String> names = new HashSet<>();
         private final Set<String> functions = new HashSet<>();
         private final Map<String, List<Method>> methods = new HashMap<>();
         private final Map<String, JavaValue> types = new HashMap<>();
         private final Map<String, Class<?>> returnHints = new HashMap<>();
+
+        private void removeSymbol(String name) {
+            names.remove(name);
+            functions.remove(name);
+            methods.remove(name);
+            types.remove(name);
+            returnHints.remove(name);
+        }
 
         public Set<String> getNames() {
             return Collections.unmodifiableSet(names);
@@ -1019,7 +1052,12 @@ public class StaticCodeAnalysis {
     }
 
     public static ScriptEnvironment describeEnvironment(org.python.util.PythonInterpreter interp) {
+        return describeEnvironment(interp, ScriptContext.APPLICATION);
+    }
+
+    public static ScriptEnvironment describeEnvironment(org.python.util.PythonInterpreter interp, ScriptContext context) {
         ScriptEnvironment env = new ScriptEnvironment();
+        env.context = Objects.requireNonNull(context);
         PySystemState.initialize();
         collectSymbols(env, PySystemState.builtins);
         collectSymbols(env, interp.getLocals());
@@ -1075,7 +1113,12 @@ public class StaticCodeAnalysis {
     public static synchronized void clearEnvironmentCache() { ENVIRONMENTS.clear(); }
 
     public static synchronized ScriptEnvironment getEnvironment(boolean appContext) {
-        String key = appContext + ":" + Util.isLegacyImports();
+        return getEnvironment(appContext ? ScriptContext.APPLICATION : ScriptContext.DATA_SOURCE);
+    }
+
+    public static synchronized ScriptEnvironment getEnvironment(ScriptContext context) {
+        boolean appContext = Objects.requireNonNull(context) == ScriptContext.APPLICATION;
+        String key = context + ":" + Util.isLegacyImports();
         ScriptEnvironment cached = ENVIRONMENTS.get(key);
         if (cached != null) return cached;
         try {
@@ -1093,13 +1136,26 @@ public class StaticCodeAnalysis {
                     }
                 }
             }
-            ScriptEnvironment env = describeEnvironment(interp);
+            ScriptEnvironment env = describeEnvironment(interp, context);
             // These are adapter return contracts, not a fallback symbol inventory.
             Class<?> qds = loadType("org.das2.qds.QDataSet");
             if (qds != null) {
                 for (String name : Arrays.asList("dataset", "getDataSet")) {
                     if (env.names.contains(name)) env.addReturnHint(name, qds);
                 }
+            }
+            if (!appContext) {
+                // Remove implicit application exports, even if a legacy import supplied them.
+                Class<?> application = loadType("org.autoplot.ScriptContext2023");
+                if (application != null) {
+                    for (Method method : application.getDeclaredMethods()) {
+                        List<Method> exported = env.methods.get(method.getName());
+                        if (exported != null && !exported.isEmpty() && exported.stream().allMatch(m -> application.isAssignableFrom(m.getDeclaringClass()))) {
+                            env.removeSymbol(method.getName());
+                        }
+                    }
+                }
+                for (String name : Arrays.asList("dom", "scriptContext", "plot", "plotx", "annotation", "fixLayout", "setLayoutOverplot", "addTab", "addMouseModule")) env.removeSymbol(name);
             }
             if (appContext) {
                 // Optional application classes: no compile-time dependency on Autoplot.
@@ -1108,10 +1164,10 @@ public class StaticCodeAnalysis {
                 addOptionalCommand(env, "plotx", "external.PlotCommand");
                 addOptionalCommand(env, "annotation", "external.AnnotationCommand");
                 addOptionalCommand(env, "fixLayout", "external.FixLayoutCommand");
-                Class<?> context = loadType("org.autoplot.ScriptContext2023");
-                if (context != null) {
-                    env.addType("scriptContext", context);
-                    env.addScriptContext(context);
+                Class<?> contextType = loadType("org.autoplot.ScriptContext2023");
+                if (contextType != null) {
+                    env.addType("scriptContext", contextType);
+                    env.addScriptContext(contextType);
                 }
             }
             ENVIRONMENTS.put(key, env);
@@ -1119,6 +1175,23 @@ public class StaticCodeAnalysis {
         } catch (Exception ex) {
             throw new IllegalStateException("Cannot initialize Autoplot symbols", ex);
         }
+    }
+
+    private static boolean isDataSet(Class<?> type) {
+        Class<?> qds = loadType("org.das2.qds.QDataSet");
+        return qds != null && qds.isAssignableFrom(type);
+    }
+
+    /** Known runtime refinements of a declared dataset interface. */
+    private static List<Class<?>> compatibleSubtypes(Class<?> type) {
+        List<Class<?>> result = new ArrayList<>();
+        if (isDataSet(type)) {
+            for (String name : Arrays.asList("org.das2.qds.MutablePropertyDataSet", "org.das2.qds.WritableDataSet")) {
+                Class<?> subtype = loadType(name);
+                if (subtype != null && type != subtype && type.isAssignableFrom(subtype)) result.add(subtype);
+            }
+        }
+        return result;
     }
 
     private static Class<?> loadType(String name) {
@@ -1165,10 +1238,15 @@ public class StaticCodeAnalysis {
         return analyze(script, getEnvironment(appContext), pwd);
     }
 
+    public static AnalysisResult analyze(String script, ScriptContext context, String pwd) {
+        return analyze(script, getEnvironment(context), pwd);
+    }
+
     private static Analyzer analyzer(ScriptEnvironment env, String pwd) {
         Set<String> names = new HashSet<>(env.names);
         if (pwd != null) names.add("PWD");
         Analyzer analyzer = new Analyzer(names, env.functions, env.methods);
+        analyzer.context = env.context;
         analyzer.initialTypes.putAll(env.types);
         analyzer.returnHints.putAll(env.returnHints);
         return analyzer;
@@ -1201,6 +1279,10 @@ public class StaticCodeAnalysis {
     public static Class<?> getInferredType(String script, String expression, int line, int column,
             boolean appContext) {
         return getInferredType(script, expression, line, column, getEnvironment(appContext));
+    }
+
+    public static Class<?> getInferredType(String script, String expression, int line, int column, ScriptContext context) {
+        return getInferredType(script, expression, line, column, getEnvironment(context));
     }
 
     public static AnalysisResult analyze(String script, Set<String> predefined) {
@@ -1237,6 +1319,12 @@ public class StaticCodeAnalysis {
         nodes.addAll(result.unpackingErrors);
         for (JavaDiagnostic diagnostic : result.javaDiagnostics) nodes.add(diagnostic.node);
         return nodes;
+    }
+    public static List<SimpleNode> showWriteWithoutRead(String script, ScriptContext context, String pwd) {
+        return analyze(script, context, pwd).unused;
+    }
+    public static List<SimpleNode> showWriteWithoutRead(String script, boolean appContext, String pwd) {
+        return analyze(script, appContext, pwd).unused;
     }
     public static List<SimpleNode> showWriteWithoutRead(String script) {
         return analyze(script,true,null).unused;
