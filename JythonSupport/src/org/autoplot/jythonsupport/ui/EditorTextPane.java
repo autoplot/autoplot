@@ -78,6 +78,7 @@ import org.autoplot.jythonsupport.JythonUtil;
 import org.autoplot.jythonsupport.PyQDataSet;
 import org.autoplot.jythonsupport.SimplifyScriptSupport;
 import org.autoplot.jythonsupport.StaticCodeAnalysis;
+import org.autoplot.jythonsupport.StaticCodeAnalysis.ScriptContext;
 import org.das2.qstream.StreamException;
 import org.python.core.PySyntaxError;
 import org.python.parser.ast.Attribute;
@@ -103,6 +104,15 @@ public class EditorTextPane extends JEditorPane {
 
     private boolean initialized= false;
 
+    /**
+     * set the clientProperty to get the context (data source or application).
+     */
+    public static final String CLIENT_PROPERTY_CONTEXT_QUERY = "ContextQuery";
+
+    public interface ContextQuery {
+        public StaticCodeAnalysis.ScriptContext getContext();
+    }
+    
     private DebugLineNumbersRuler ruler=null;
 
     /**
@@ -500,8 +510,15 @@ public class EditorTextPane extends JEditorPane {
         String script = getText();
 
         // Analyze the script once, collecting all categories of diagnostics.
+
+        ContextQuery q= (ContextQuery) getClientProperty(CLIENT_PROPERTY_CONTEXT_QUERY);
+        
+        ScriptContext sc= q==null ? StaticCodeAnalysis.ScriptContext.APPLICATION : q.getContext();
+        
+        String pwd= "";
+                
         StaticCodeAnalysis.AnalysisResult result
-                = StaticCodeAnalysis.analyze(script, true, "");
+                = StaticCodeAnalysis.analyze(script, sc, pwd);
 
         // Unused assignments and imports are hints rather than errors.
         for (SimpleNode n : result.unused) {
