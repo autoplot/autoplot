@@ -95,6 +95,49 @@ public class StaticCodeAnalysisTest {
         count++;
     }
 
+    private static void contextCheck(String script, StaticCodeAnalysis.ScriptEnvironment env,
+            int undefined, int unused, int javaErrors) {
+        StaticCodeAnalysis.AnalysisResult r = StaticCodeAnalysis.analyze(script, env, null);
+        System.err.printf("%s%n  undefined=%d/%d unused=%d/%d Java=%d/%d%n", script,
+                r.undefined.size(), undefined, r.unused.size(), unused,
+                r.javaDiagnostics.size(), javaErrors);
+        if (r.undefined.size() != undefined || r.unused.size() != unused
+                || r.javaDiagnostics.size() != javaErrors) throw new AssertionError(script);
+        System.err.println("PASS");
+        count++;
+    }
+
+    private static void contextTests() {
+        org.python.util.InteractiveInterpreter interp = new org.python.util.InteractiveInterpreter();
+        StaticCodeAnalysis.ScriptEnvironment app = StaticCodeAnalysis.describeEnvironment(interp,
+                StaticCodeAnalysis.ScriptContext.APPLICATION);
+        StaticCodeAnalysis.ScriptEnvironment data = StaticCodeAnalysis.describeEnvironment(interp,
+                StaticCodeAnalysis.ScriptContext.DATA_SOURCE);
+        app.addScriptContext(ExampleContext.class);
+        Class<?> qds;
+        try { qds = Class.forName("org.das2.qds.QDataSet"); }
+        catch (ClassNotFoundException ex) { throw new AssertionError(ex); }
+        for (StaticCodeAnalysis.ScriptEnvironment env : Arrays.asList(app, data)) {
+            env.addReturnHint("dataset", qds);
+            contextCheck("ds=dataset([1,2])\nds.putProperty('TITLE','test')\n", env, 0, 0, 0);
+            contextCheck("ds=dataset([1,2])\nds.nonexistentMethod()\n", env, 0, 0, 1);
+            contextCheck("def f():\n    ds=dataset([1,2])\n", env, 0, 1, 0);
+        }
+        contextCheck("ds=dataset([1,2])\n", app, 0, 1, 0);
+        contextCheck("ds=dataset([1,2])\n", data, 0, 0, 0);
+        contextCheck("ds=dataset([1])\nds=dataset([2])\n", data, 0, 1, 0);
+        contextCheck("result=dataset([1])\nresult=dataset([2])\n", data, 0, 1, 0);
+        contextCheck("n=1\n", data, 0, 1, 0);
+        String calls = "setLayoutOverplot(2)\naddTab('test',None)\naddMouseModule(None,'test',None)\n";
+        contextCheck(calls, app, 0, 0, 0);
+        contextCheck(calls, data, 3, 0, 0);
+        contextCheck(calls, app, 0, 0, 0);
+        for (boolean application : new boolean[]{true,false,true}) {
+            StaticCodeAnalysis.ScriptEnvironment env = StaticCodeAnalysis.getEnvironment(application);
+            contextCheck("setLayoutOverplot(2)\n", env, application ? 0 : 1, 0, 0);
+        }
+    }
+
     public static void main(String[] args) {
         check("x=1\nprint x\n",0,0,0);
         check("print missing\n",1,0,0);
@@ -162,6 +205,7 @@ public class StaticCodeAnalysisTest {
         check("try:\n    x=1\nexcept Exception:\n    pass\nprint x\n",1,0,0);
         check("try:\n    x=1\nexcept Exception, e:\n    print e\n    x=2\nprint x\n",0,0,0);
         environmentTests();
+        contextTests();
         System.out.println("Passed " + (count+1) + " tests");
     }
 }
