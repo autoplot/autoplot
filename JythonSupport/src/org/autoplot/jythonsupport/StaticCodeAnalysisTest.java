@@ -66,6 +66,35 @@ public class StaticCodeAnalysisTest {
         count++;
     }
 
+    public static class ExampleContext {
+        public java.awt.Component addMouseModule(Object plot, String label, Object listener) { return null; }
+        public void addTab(String label, javax.swing.JComponent component) { }
+        public void setLayoutOverplot(int count) { }
+        public void plot(int count) { }
+        public void _hidden() { }
+    }
+
+    private static void environmentTests() {
+        org.python.util.InteractiveInterpreter interp = new org.python.util.InteractiveInterpreter();
+        interp.set("context", new ExampleContext());
+        interp.exec("bound=context.addMouseModule\nplot=lambda x: x");
+        StaticCodeAnalysis.ScriptEnvironment env = StaticCodeAnalysis.describeEnvironment(interp);
+        if (env.getMethods("bound").isEmpty()) throw new AssertionError("bound method");
+        if (env.getNames().contains("addTab")) throw new AssertionError("data source context");
+        env.addScriptContext(ExampleContext.class);
+        for (String name : Arrays.asList("addMouseModule", "addTab", "setLayoutOverplot")) {
+            if (env.getMethods(name).isEmpty()) throw new AssertionError(name);
+        }
+        if (!env.getMethods("plot").isEmpty() || env.getNames().contains("_hidden")) throw new AssertionError("export precedence");
+        String script = "a=addMouseModule(None,'test',None)\nprint a\n";
+        if (StaticCodeAnalysis.getInferredType(script, "a", 2, 1, env) != java.awt.Component.class) throw new AssertionError("point type");
+        if (StaticCodeAnalysis.getInferredType(script, "a", 1, 1, env) != null) throw new AssertionError("premature type");
+        if (StaticCodeAnalysis.getInferredType(script, "addTab('test',None)", 2, 1, env) != void.class) throw new AssertionError("void type");
+        if (!StaticCodeAnalysis.analyze(script, env, null).undefined.isEmpty()) throw new AssertionError("context symbols");
+        System.err.println("PASS: bound methods, context exports, precedence and point queries");
+        count++;
+    }
+
     public static void main(String[] args) {
         check("x=1\nprint x\n",0,0,0);
         check("print missing\n",1,0,0);
@@ -129,6 +158,10 @@ public class StaticCodeAnalysisTest {
         // Real calibration bug: Bz was silently omitted from the output bundle.
         check("time,bx,by,bz=zeros(4)\nresult=plot(time,bx,by,bx)\n",0,1,0);
         if (!StaticCodeAnalysis.showReadButNotAssigned("print len([])\n",false,null).isEmpty()) throw new AssertionError("builtins");
+        check("try:\n    x=1\nexcept Exception:\n    x=2\nelse:\n    x=3\nprint x\n",0,0,0);
+        check("try:\n    x=1\nexcept Exception:\n    pass\nprint x\n",1,0,0);
+        check("try:\n    x=1\nexcept Exception, e:\n    print e\n    x=2\nprint x\n",0,0,0);
+        environmentTests();
         System.out.println("Passed " + (count+1) + " tests");
     }
 }
