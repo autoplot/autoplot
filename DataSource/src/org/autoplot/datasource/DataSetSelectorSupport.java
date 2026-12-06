@@ -32,6 +32,7 @@ import javax.swing.filechooser.FileFilter;
 import javax.swing.filechooser.FileNameExtensionFilter;
 import org.das2.dasml.PersistentStateSupport;
 import org.das2.datum.DatumRange;
+import org.das2.util.FileUtil;
 
 /**
  * Additional actions for the DataSetSelector.
@@ -126,7 +127,7 @@ public class DataSetSelectorSupport {
         
         JFileChooser chooser;
 
-        chooser= new JFileChooser();
+        chooser= FileUtil.createDecoratedFileChooser();
 
         WindowManager.getInstance().recallWindowSizePosition(chooser);
 
