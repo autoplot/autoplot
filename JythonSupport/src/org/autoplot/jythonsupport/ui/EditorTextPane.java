@@ -516,9 +516,11 @@ public class EditorTextPane extends JEditorPane {
         ScriptContext sc= q==null ? StaticCodeAnalysis.ScriptContext.APPLICATION : q.getContext();
         
         String pwd= "";
-                
+          
+        long t0= System.currentTimeMillis();
         StaticCodeAnalysis.AnalysisResult result
                 = StaticCodeAnalysis.analyze(script, sc, pwd);
+        logger.log(Level.FINE, "StaticCodeAnalysis performed: {0}ms", System.currentTimeMillis()-t0);
 
         // Unused assignments and imports are hints rather than errors.
         for (SimpleNode n : result.unused) {
