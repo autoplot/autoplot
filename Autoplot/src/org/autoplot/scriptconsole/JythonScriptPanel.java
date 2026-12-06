@@ -64,10 +64,12 @@ import org.autoplot.dom.ApplicationController;
 import org.autoplot.datasource.DataSetSelector;
 import org.autoplot.datasource.DataSetURI;
 import org.autoplot.datasource.DataSourceUtil;
+import org.autoplot.jythonsupport.StaticCodeAnalysis;
 import org.autoplot.jythonsupport.ui.BreakpointModel;
 import org.autoplot.jythonsupport.ui.DebugLineNumbersRuler;
 import org.autoplot.jythonsupport.ui.EditorAnnotationsSupport;
 import org.autoplot.jythonsupport.ui.EditorTextPane;
+import org.autoplot.jythonsupport.ui.EditorTextPane.ContextQuery;
 
 /**
  * GUI for editing and running Jython scripts.
@@ -123,6 +125,17 @@ public class JythonScriptPanel extends javax.swing.JPanel {
      */
     public JythonScriptPanel( AutoplotUI app, final DataSetSelector selector) {
         initComponents();
+        
+        textArea.putClientProperty( EditorTextPane.CLIENT_PROPERTY_CONTEXT_QUERY, (ContextQuery) () -> {
+            switch (context) {
+                case CONTEXT_APPLICATION:
+                    return StaticCodeAnalysis.ScriptContext.APPLICATION;
+                case CONTEXT_DATA_SOURCE:
+                    return StaticCodeAnalysis.ScriptContext.DATA_SOURCE;
+                default:
+                    throw new IllegalStateException("huh?");
+            }
+        });
         
         getRunButton().setAction( RUN_ACTION );
         getRunButton().setToolTipText(runToolTipText);
@@ -470,7 +483,7 @@ public class JythonScriptPanel extends javax.swing.JPanel {
             });
         }
     }
-
+    
     /** This method is called from within the constructor to
      * initialize the form.
      * WARNING: Do NOT modify this code. The content of this method is
