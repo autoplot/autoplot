@@ -222,6 +222,7 @@ public class EditorAnnotationsSupport {
      */
     public void scrollToOffset( int offset  ) throws BadLocationException {
         Rectangle r= editorPanel.modelToView( offset );
+        if (r==null) return;
         int fontHeight=14;
         if ( r.y > fontHeight*3 ) { 
             r.y= r.y- fontHeight*3;
