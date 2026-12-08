@@ -180,6 +180,21 @@ public class StaticCodeAnalysisTest {
         count++;
     }
 
+    /** Minimal reproductions from the real-script batch catalog. */
+    private static void batchTests() {
+        org.python.util.InteractiveInterpreter interp = new org.python.util.InteractiveInterpreter();
+        StaticCodeAnalysis.ScriptEnvironment env = StaticCodeAnalysis.describeEnvironment(interp);
+        env.addScriptContext(Overloads.class);
+        contextCheck("ds=rand(10)\nprint ds.eq(0), ds.gt(1), ds.equals(ds)\n", env, 0, 0, 0);
+        contextCheck("ds=rand(10)\nds.nonexistentMethod()\n", env, 0, 0, 1);
+        contextCheck("from java.awt.geom import Point2D\np=Point2D.Double(1,2)\nprint p.getX()\n", env, 0, 0, 0);
+        contextCheck("from java.awt.geom import Point2D\nPoint2D.Bogus(1,2)\n", env, 0, 0, 1);
+        contextCheck("from java.awt.geom import Line2D\ndef f():\n    return Line2D.Double(1,2,3,4)\nprint f()\n", env, 0, 0, 0);
+        contextCheck("from java.net import URL\nc=URL('https://example.com').openConnection()\nc.setRequestMethod('POST')\n", env, 0, 0, 0);
+        check("def f():\n    global xr\n    xr=1\ndef g():\n    global xr\n    print xr\n",0,0,0);
+        contextCheck("execfile('external.jy')\ngetSecret('key')\n", env, 0, 0, 0);
+    }
+
     public static void main(String[] args) {
         check("x=1\nprint x\n",0,0,0);
         check("print missing\n",1,0,0);
@@ -249,6 +264,7 @@ public class StaticCodeAnalysisTest {
         environmentTests();
         contextTests();
         version09Tests();
+        batchTests();
         System.out.println("Passed " + (count+1) + " tests");
     }
 }

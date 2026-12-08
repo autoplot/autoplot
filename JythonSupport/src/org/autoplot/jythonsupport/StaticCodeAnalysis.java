@@ -17,9 +17,11 @@ import org.python.util.InteractiveInterpreter;
 
 /** Conservative static analysis for the Jython 2.2 AST. Never executes user code. */
 public class StaticCodeAnalysis {
-    private static final String VERSION = "0.9";
+    private static final String VERSION = "0.9.1";
 
+    /** Return the static analyzer release identifier. */
     public static String getVersion() { return VERSION; }
+    /** Select the implicit symbols available to the script. */
     public enum ScriptContext { APPLICATION, DATA_SOURCE }
 
     /** Null-safe traversal helpers for the original Jython AST visitor. */
@@ -110,6 +112,7 @@ public class StaticCodeAnalysis {
         final Map<String, FunctionDef> signatures = new HashMap<>();
         final Map<String, Set<SimpleNode>> reaching = new HashMap<>();
         boolean dynamic;
+        boolean externalNamespace;
         boolean reachable = true;
         Flow copy() {
             Flow f = new Flow();
@@ -121,6 +124,7 @@ public class StaticCodeAnalysis {
             for (Map.Entry<String, Set<SimpleNode>> e : reaching.entrySet())
                 f.reaching.put(e.getKey(), new HashSet<>(e.getValue()));
             f.dynamic = dynamic;
+            f.externalNamespace = externalNamespace;
             f.reachable = reachable;
             return f;
         }
@@ -138,6 +142,7 @@ public class StaticCodeAnalysis {
             f.kinds.entrySet().removeIf(e -> b.kinds.get(e.getKey()) != e.getValue());
             f.signatures.entrySet().removeIf(e -> b.signatures.get(e.getKey()) != e.getValue());
             f.dynamic |= b.dynamic;
+            f.externalNamespace |= b.externalNamespace;
             return f;
         }
     }
@@ -175,6 +180,7 @@ public class StaticCodeAnalysis {
         }
     }
 
+    /** Diagnostic categories for a single analysis. Lists are mutable and initially empty. */
     public static final class AnalysisResult {
         public final List<JavaDiagnostic> javaDiagnostics = new ArrayList<>();
         /** Invalid indexing, item assignment, or attribute access on known values. */
@@ -193,6 +199,7 @@ public class StaticCodeAnalysis {
 
     private static class Analyzer extends Walker {
         final AnalysisResult result = new AnalysisResult();
+        final Set<String> globalWrites = new HashSet<>();
         final Set<String> predefined;
         final Set<String> functions;
         final Map<String, List<Method>> javaFunctions;
@@ -231,8 +238,9 @@ public class StaticCodeAnalysis {
             boolean local = s == scope && scope.function && scope.declarations.names.contains(n.id)
                     && !scope.declarations.globals.contains(n.id);
             boolean known = flow.defined.contains(n.id) || (!local && predefined.contains(n.id));
-            if (s != scope) known |= s.declarations.names.contains(n.id);
-            if (!known && !flow.dynamic && flow.reachable) {
+            if (s != scope) known |= s.declarations.names.contains(n.id)
+                    || (s.parent == null && globalWrites.contains(n.id));
+            if (!known && !flow.dynamic && !flow.externalNamespace && flow.reachable) {
                 if (defs != null && !defs.isEmpty()) result.possiblyUndefined.add(n);
                 else result.undefined.add(n);
             }
@@ -363,6 +371,8 @@ public class StaticCodeAnalysis {
                 result.nonCallable.add(n);
             }
             n.traverse(this);
+            if (n.func instanceof Name && "execfile".equals(((Name) n.func).id)
+                    && unshadowed("execfile")) flow.externalNamespace = true;
             return null;
         }
 
@@ -481,6 +491,7 @@ public class StaticCodeAnalysis {
             List<Method> all = methods(receiver.type);
             if (all != null && !receiver.classReference) {
                 all = new ArrayList<>(all);
+                if (receiver.type.isInterface()) all.addAll(Arrays.asList(Object.class.getMethods()));
                 for (Class<?> subtype : compatibleSubtypes(receiver.type)) {
                     List<Method> extra = methods(subtype);
                     if (extra != null) all.addAll(extra);
@@ -523,6 +534,13 @@ public class StaticCodeAnalysis {
                 Attribute a = (Attribute) expression;
                 JavaValue receiver = javaValue(a.value);
                 if (receiver == null) return null;
+                if (receiver.classReference) {
+                    try {
+                        for (Class<?> nested : receiver.type.getClasses()) {
+                            if (nested.getSimpleName().equals(a.attr)) return new JavaValue(nested, true);
+                        }
+                    } catch (LinkageError | SecurityException ex) { return null; }
+                }
                 try {
                     Field field = receiver.type.getField(a.attr);
                     if (!receiver.classReference || Modifier.isStatic(field.getModifiers())) {
@@ -590,6 +608,11 @@ public class StaticCodeAnalysis {
                 List<Method> methods = callMethods(call);
                 if (methods == null) return;
                 if (methods.isEmpty()) {
+                    // Jython dynamically exposes BinaryInfixOps on PyQDataSet.
+                    if (!receiver.classReference && isDataSet(receiver.type)
+                            && adapterMember(a.attr)) return;
+                    // Some APIs deliberately return a base type with a richer runtime API.
+                    if (!receiver.classReference && runtimeMember(receiver.type, a.attr)) return;
                     // Public fields and bean properties can contain Python callables.
                     try {
                         receiver.type.getField(a.attr);
@@ -998,6 +1021,14 @@ public class StaticCodeAnalysis {
             scope = new Scope(old, d, function);
             scopes.add(scope);
             flow = new Flow();
+            flow.externalNamespace = saved.externalNamespace;
+            // Imported classes in enclosing scopes are stable enough for reflection.
+            for (Map.Entry<String, JavaValue> entry : saved.javaValues.entrySet()) {
+                if (entry.getValue().classReference && !d.names.contains(entry.getKey())
+                        && !d.globals.contains(entry.getKey())) {
+                    flow.javaValues.put(entry.getKey(), entry.getValue());
+                }
+            }
             if (args != null) {
                 for (exprType a : args.args) target(a, false);
                 if (args.vararg != null) bind(args.vararg,null,false);
@@ -1036,6 +1067,17 @@ public class StaticCodeAnalysis {
         AnalysisResult run(Module module) throws Exception {
             Declarations d = new Declarations();
             d.walk(module.body);
+            // Collect explicit global assignments across callbacks, irrespective of call order.
+            new Walker() {
+                @Override public Object visitFunctionDef(FunctionDef n) throws Exception {
+                    Declarations local = new Declarations();
+                    local.walk(n.body);
+                    local.names.retainAll(local.globals);
+                    globalWrites.addAll(local.names);
+                    walk(n.body);
+                    return null;
+                }
+            }.walk(module.body);
             scope = new Scope(null,d,false);
             scopes.add(scope);
             walk(module.body);
@@ -1245,6 +1287,34 @@ public class StaticCodeAnalysis {
         return qds != null && qds.isAssignableFrom(type);
     }
 
+    /** Recognize adapter methods without constructing a dataset or executing a script. */
+    private static boolean adapterMember(String name) {
+        for (String className : Arrays.asList("org.autoplot.jythonsupport.PyQDataSet",
+                "org.autoplot.jythonsupport.BinaryInfixOps")) {
+            Class<?> type = loadType(className);
+            if (type == null) continue;
+            try {
+                for (Method method : type.getMethods()) {
+                    if (method.getName().equals(name)) return true;
+                }
+            } catch (LinkageError | SecurityException ex) { /* Metadata unavailable. */ }
+        }
+        return false;
+    }
+
+    /** Narrow runtime contracts; do not suppress arbitrary missing Java members. */
+    private static boolean runtimeMember(Class<?> type, String name) {
+        if (type == java.net.URLConnection.class) {
+            for (Method m : java.net.HttpURLConnection.class.getMethods()) {
+                if (m.getName().equals(name)) return true;
+            }
+        }
+        if (type.getName().equals("org.das2.graph.Renderer") && name.equals("setTickLabeller")) return true;
+        if (type.getSimpleName().equals("FieldHandler") && (type.getName().contains("TimeParser") || type.getName().contains("URITemplate"))
+                && (name.equals("getValues") || name.equals("getId"))) return true;
+        return false;
+    }
+
     /** Known runtime refinements of a declared dataset interface. */
     private static List<Class<?>> compatibleSubtypes(Class<?> type) {
         List<Class<?>> result = new ArrayList<>();
@@ -1297,6 +1367,13 @@ public class StaticCodeAnalysis {
         return methods;
     }
 
+    /** Analyze complete Jython source without executing it.
+     * @param script source text
+     * @param appContext true for application scripts, false for data source scripts
+     * @param pwd working directory; non-null makes PWD a predefined name
+     * @return diagnostic lists, with one-based AST coordinates
+     * @throws IllegalStateException if analysis fails
+     */
     public static AnalysisResult analyze(String script, boolean appContext, String pwd) {
         return analyze(script, getEnvironment(appContext), pwd);
     }
