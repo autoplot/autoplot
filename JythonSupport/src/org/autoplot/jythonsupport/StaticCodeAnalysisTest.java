@@ -138,6 +138,48 @@ public class StaticCodeAnalysisTest {
         }
     }
 
+    public static class Overloads {
+        public org.das2.qds.QDataSet rand(int n) { return null; }
+        public org.das2.qds.QDataSet cos(org.das2.qds.QDataSet ds) { return null; }
+        public double cos(double x) { return x; }
+        public java.io.File getFile(String s) { return null; }
+        public String group(int n) { return null; }
+        public java.awt.Dimension datumRange(org.das2.qds.QDataSet ds) { return null; }
+    }
+
+    private static void version09Tests() {
+        org.python.util.InteractiveInterpreter interp = new org.python.util.InteractiveInterpreter();
+        StaticCodeAnalysis.ScriptEnvironment env = StaticCodeAnalysis.describeEnvironment(interp,
+                StaticCodeAnalysis.ScriptContext.DATA_SOURCE);
+        env.addScriptContext(Overloads.class);
+        String script = "n=10\na=rand(n)\nb=cos(a)\nc=cos(rand(n))\nd=cos(0.5)\ne=cos(cos(a))\n";
+        contextCheck(script, env, 0, 1, 0);
+        if (StaticCodeAnalysis.getInferredType(script, "d", 7, 1, env) != double.class)
+            throw new AssertionError("scalar overload");
+        if (StaticCodeAnalysis.getInferredType(script, "e", 7, 1, env) != org.das2.qds.QDataSet.class)
+            throw new AssertionError("nested overload");
+        StaticCodeAnalysis.AnalysisResult r = StaticCodeAnalysis.analyze(
+                "ff=getFile('test')\nff=group(1)\nrange=rand(10)\nrange=datumRange(range)\n", env, null);
+        if (r.typeChanges.size() != 1 || !r.typeChanges.get(0).message.contains("File to String"))
+            throw new AssertionError("type changes");
+        System.err.println("PASS: incompatible reuse and intentional conversion");
+        count++;
+        r = StaticCodeAnalysis.analyze("for i in items:\n    if condition:\n        x_real=1\nprint x_real\n", new HashSet<>(Arrays.asList("items", "condition")));
+        if (!r.undefined.isEmpty() || r.possiblyUndefined.size() != 1) throw new AssertionError("conditional assignment");
+        System.err.println("PASS: conditional assignment retained internally");
+        count++;
+        String positions = "dsb.nextRecord([i, x_real, x_imag, y_real, y_imag])\n\nplot(dsb)\n";
+        r = StaticCodeAnalysis.analyze(positions, new HashSet<>(Arrays.asList("dsb", "i", "plot")));
+        if (r.undefined.size() != 4) throw new AssertionError("name positions");
+        for (org.python.parser.SimpleNode node : r.undefined) {
+            String name = ((org.python.parser.ast.Name) node).id;
+            if (!positions.split("\\n")[node.beginLine-1].startsWith(name, node.beginColumn-1))
+                throw new AssertionError("bad source position " + name);
+        }
+        System.err.println("PASS: source positions");
+        count++;
+    }
+
     public static void main(String[] args) {
         check("x=1\nprint x\n",0,0,0);
         check("print missing\n",1,0,0);
@@ -146,7 +188,7 @@ public class StaticCodeAnalysisTest {
         check("def f():\n    return gain\ngain=1\nprint f()\n",0,0,0);
         check("x=1\ndef f():\n    print x\n    x=2\n",1,1,0);
         check("if condition:\n    x=1\nelse:\n    x=2\nprint x\n",0,0,0);
-        check("if condition:\n    x=1\nprint x\n",1,0,0);
+        check("if condition:\n    x=1\nprint x\n",0,0,0);
         check("if condition:\n    x=1\nelse:\n    print x\n",1,0,0);
         check("result=zeros(100)\niout=0\nfor i in xrange(10):\n    for j in xrange(10):\n        result[iout]=i+j\n        iout=iout+1\n",0,0,0);
         check("a=[i*2 for i in range(10) if i>3]\nprint a\n",0,0,0);
@@ -163,10 +205,10 @@ public class StaticCodeAnalysisTest {
         check("f=lambda x: x+1\nprint f(2)\n",0,0,0);
         check("from foo import *\nprint unknown\n",0,0,0);
         check("for i in xrange(10):\n    for j in xrange(10):\n        Bob=2\nprint Bob\n",0,2,0);
-        check("for i in xrange(0):\n    Bob=2\nprint Bob\n",1,1,0);
+        check("for i in xrange(0):\n    Bob=2\nprint Bob\n",0,1,0);
         check("for i in xrange(10,0,-1):\n    Bob=2\nprint Bob\n",0,1,0);
         check("for i in [1]:\n    Bob=2\nprint Bob\n",0,1,0);
-        check("for i in xrange(10):\n    if condition:\n        break\n    Bob=2\nprint Bob\n",1,1,0);
+        check("for i in xrange(10):\n    if condition:\n        break\n    Bob=2\nprint Bob\n",0,1,0);
         operations("d=zeros(10)\nzeros[2]=0\nprint d\n", 1);
         operations("d=zeros(10)\nd[2]=0\nprint d\n", 0);
         operations("print zeros[2]\n", 1);
@@ -202,10 +244,11 @@ public class StaticCodeAnalysisTest {
         check("time,bx,by,bz=zeros(4)\nresult=plot(time,bx,by,bx)\n",0,1,0);
         if (!StaticCodeAnalysis.showReadButNotAssigned("print len([])\n",false,null).isEmpty()) throw new AssertionError("builtins");
         check("try:\n    x=1\nexcept Exception:\n    x=2\nelse:\n    x=3\nprint x\n",0,0,0);
-        check("try:\n    x=1\nexcept Exception:\n    pass\nprint x\n",1,0,0);
+        check("try:\n    x=1\nexcept Exception:\n    pass\nprint x\n",0,0,0);
         check("try:\n    x=1\nexcept Exception, e:\n    print e\n    x=2\nprint x\n",0,0,0);
         environmentTests();
         contextTests();
+        version09Tests();
         System.out.println("Passed " + (count+1) + " tests");
     }
 }
