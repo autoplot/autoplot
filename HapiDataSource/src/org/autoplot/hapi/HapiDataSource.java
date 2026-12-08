@@ -1470,7 +1470,7 @@ public final class HapiDataSource extends AbstractDataSource {
      * @param line the line
      * @return the line fields.
      */
-    public static String[] lineSplit(String line) {
+    private static String[] lineSplit(String line) {
         return StringTools.lineSplit(line, ',');
     }
             
