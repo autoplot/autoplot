@@ -17,7 +17,7 @@ import org.python.util.InteractiveInterpreter;
 
 /** Conservative static analysis for the Jython 2.2 AST. Never executes user code. */
 public class StaticCodeAnalysis {
-    private static final String VERSION = "0.9.1";
+    private static final String VERSION = "0.9.2";
 
     /** Return the static analyzer release identifier. */
     public static String getVersion() { return VERSION; }
@@ -439,7 +439,7 @@ public class StaticCodeAnalysis {
             int bestScore = Integer.MAX_VALUE;
             for (Method method : arity) {
                 Class<?>[] params = method.getParameterTypes();
-                if (method.isVarArgs() || (params.length > 0 && params[0] == PyObject[].class)) return arity;
+                if (explicitReceiver(call, method) || method.isVarArgs() || (params.length > 0 && params[0] == PyObject[].class)) return arity;
                 int score = 0;
                 for (int i = 0; i < params.length; i++) {
                     JavaValue arg = javaValue(call.args[i]);
@@ -459,12 +459,20 @@ public class StaticCodeAnalysis {
 
         /** Only infer a return type when every arity-compatible overload agrees.
          * Jython conversions are deliberately not approximated by Java assignability. */
+        /** Jython permits Class.instanceMethod(instance, arguments). */
+        boolean explicitReceiver(Call call, Method method) {
+            if (Modifier.isStatic(method.getModifiers()) || !(call.func instanceof Attribute)) return false;
+            JavaValue receiver = javaValue(((Attribute) call.func).value);
+            return receiver != null && receiver.classReference;
+        }
+
         List<Method> candidates(Call call, List<Method> methods) {
             List<Method> matches = new ArrayList<>();
             for (Method m : methods) {
                 Class<?>[] p = m.getParameterTypes();
+                int argc = call.args.length - (explicitReceiver(call, m) ? 1 : 0);
                 boolean special = p.length > 0 && p[0] == PyObject[].class;
-                if (special || (m.isVarArgs() ? call.args.length >= p.length - 1 : p.length == call.args.length)) {
+                if (special || (m.isVarArgs() ? argc >= p.length - 1 : p.length == argc)) {
                     matches.add(m);
                 }
             }
@@ -501,7 +509,7 @@ public class StaticCodeAnalysis {
             List<Method> matching = new ArrayList<>();
             for (Method m : all) {
                 if (m.getName().equals(attr.attr)
-                        && (!receiver.classReference || Modifier.isStatic(m.getModifiers()))) {
+                        && (!receiver.classReference || Modifier.isStatic(m.getModifiers()) || call.args.length > 0)) {
                     matching.add(m);
                 }
             }
@@ -612,7 +620,8 @@ public class StaticCodeAnalysis {
                     if (!receiver.classReference && isDataSet(receiver.type)
                             && adapterMember(a.attr)) return;
                     // Some APIs deliberately return a base type with a richer runtime API.
-                    if (!receiver.classReference && runtimeMember(receiver.type, a.attr)) return;
+                    if (!receiver.classReference && (runtimeMember(receiver.type, a.attr)
+                            || wrapperMember(receiver.type, a.attr))) return;
                     // Public fields and bean properties can contain Python callables.
                     try {
                         receiver.type.getField(a.attr);
@@ -797,11 +806,37 @@ public class StaticCodeAnalysis {
         public Object visitIf(If n) throws Exception {
             walk(n.test);
             Flow start = flow.copy();
-            Flow a = branch(start, n.body);
+            flow = start.copy();
+            narrow(n.test);
+            walk(n.body);
+            Flow a = flow;
             Flow b = branch(start, n.orelse);
             flow = Flow.merge(a,b);
             return null;
         }
+        /** Refine a name on the successful path of a simple isinstance test. */
+        void narrow(exprType test) {
+            if (!(test instanceof Call) || flow.dynamic) return;
+            Call call = (Call) test;
+            if (!(call.func instanceof Name) || !"isinstance".equals(((Name) call.func).id)
+                    || !unshadowed("isinstance") || !simpleCall(call) || call.args.length != 2
+                    || !(call.args[0] instanceof Name)) return;
+            JavaValue type = javaValue(call.args[1]);
+            if (type == null || !type.classReference) return;
+            String name = ((Name) call.args[0]).id;
+            JavaValue previous = flow.javaValues.get(name);
+            if (previous != null && type.type.isAssignableFrom(previous.type)) return;
+            flow.javaValues.put(name, new JavaValue(type.type, false));
+        }
+
+        @Override
+        public Object visitAssert(Assert n) throws Exception {
+            walk(n.test);
+            walk(n.msg);
+            narrow(n.test);
+            return null;
+        }
+
         /** Return a small integer literal without evaluating any Python code. */
         Long integerLiteral(exprType expression) {
             if (expression instanceof Num) {
@@ -1302,8 +1337,35 @@ public class StaticCodeAnalysis {
         return false;
     }
 
+    /** Java values can expose additional methods through Jython adapters. */
+    private static boolean wrapperMember(Class<?> type, String name) {
+        if (type.isArray()) return hasMember(PyArray.class, name);
+        for (String base : Arrays.asList("Datum", "DatumRange")) {
+            Class<?> javaType = loadType("org.das2.datum." + base);
+            if (javaType != null && javaType.isAssignableFrom(type)
+                    && hasMember(loadType("org.autoplot.jythonsupport.Py" + base), name)) return true;
+        }
+        return false;
+    }
+
+    private static boolean hasMember(Class<?> type, String name) {
+        if (type == null) return false;
+        try {
+            for (Method method : type.getMethods()) {
+                if (method.getName().equals(name)) return true;
+            }
+        } catch (LinkageError | SecurityException ex) { /* Unknown metadata. */ }
+        return false;
+    }
+
     /** Narrow runtime contracts; do not suppress arbitrary missing Java members. */
     private static boolean runtimeMember(Class<?> type, String name) {
+        if (type == java.awt.Component.class && hasMember(java.awt.Container.class, name)) return true;
+        for (String candidate : Arrays.asList("org.das2.datum.Datum$Long", "org.das2.qds.ArrayDataSet",
+                "org.autoplot.dom.Plot")) {
+            Class<?> subtype = loadType(candidate);
+            if (subtype != null && type.isAssignableFrom(subtype) && hasMember(subtype, name)) return true;
+        }
         if (type == java.net.URLConnection.class) {
             for (Method m : java.net.HttpURLConnection.class.getMethods()) {
                 if (m.getName().equals(name)) return true;
