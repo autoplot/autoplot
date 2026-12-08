@@ -506,54 +506,60 @@ public class JythonUtil {
 
         String script = build.toString();
 
-        List<SimpleNode> nodes =
-                StaticCodeAnalysis.showReassignFunctionCall(
-                        script, true, null);
+        try {
+            List<SimpleNode> nodes =
+                    StaticCodeAnalysis.showReassignFunctionCall(
+                            script, true, null);
 
-        for (SimpleNode node : nodes) {
-            String message;
+            for (SimpleNode node : nodes) {
+                String message;
 
-            // Preserve the original behavior for names and function calls.
-            if (node instanceof Name) {
-                message = ((Name) node).id;
+                // Preserve the original behavior for names and function calls.
+                if (node instanceof Name) {
+                    message = ((Name) node).id;
 
-            } else if (node instanceof Call) {
-                exprType function = ((Call) node).func;
+                } else if (node instanceof Call) {
+                    exprType function = ((Call) node).func;
 
-                if (function instanceof Name) {
-                    message = ((Name) function).id;
+                    if (function instanceof Name) {
+                        message = ((Name) function).id;
+                    } else {
+                        message = function.toString();
+                    }
+
+                // Handle the additional diagnostics introduced by the
+                // new static code analyzer.
+                } else if (node instanceof Subscript) {
+                    message = "Invalid subscript or item assignment";
+
+                } else if (node instanceof Attribute) {
+                    message = "Invalid attribute access";
+
+                } else if (node instanceof org.python.parser.ast.Tuple) {
+                    message = "Incorrect tuple unpacking";
+
+                } else if (node instanceof org.python.parser.ast.List) {
+                    message = "Incorrect list unpacking";
+
+                } else if (node instanceof Compare) {
+                    message = "Comparison result is discarded";
+
+                } else if (node instanceof Dict) {
+                    message = "Duplicate dictionary key";
+
                 } else {
-                    message = function.toString();
+                    // Future diagnostic node types must not cause linting
+                    // to fail or prevent the script from being executed.
+                    message = "Suspicious code: "
+                            + node.getClass().getSimpleName();
                 }
 
-            // Handle the additional diagnostics introduced by the
-            // new static code analyzer.
-            } else if (node instanceof Subscript) {
-                message = "Invalid subscript or item assignment";
-
-            } else if (node instanceof Attribute) {
-                message = "Invalid attribute access";
-
-            } else if (node instanceof org.python.parser.ast.Tuple) {
-                message = "Incorrect tuple unpacking";
-
-            } else if (node instanceof org.python.parser.ast.List) {
-                message = "Incorrect list unpacking";
-
-            } else if (node instanceof Compare) {
-                message = "Comparison result is discarded";
-
-            } else if (node instanceof Dict) {
-                message = "Duplicate dictionary key";
-
-            } else {
-                // Future diagnostic node types must not cause linting
-                // to fail or prevent the script from being executed.
-                message = "Suspicious code: "
-                        + node.getClass().getSimpleName();
+                errs.add(String.format("%d:%s", node.beginLine, message));
             }
-
-            errs.add(String.format("%d:%s", node.beginLine, message));
+        } catch ( IllegalStateException ex ) {
+            logger.info("code cannot be parsed");
+            return true;
+                
         }
 
         return !errs.isEmpty();
