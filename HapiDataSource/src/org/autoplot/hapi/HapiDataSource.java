@@ -68,6 +68,7 @@ import org.das2.qds.examples.Schemes;
 import org.das2.qds.ops.Ops;
 import org.das2.qds.util.DataSetBuilder;
 import org.das2.qstream.TransferType;
+import org.das2.util.StringTools;
 import org.das2.util.filesystem.FileSystem;
 import org.das2.util.monitor.CancelledOperationException;
 
@@ -1464,48 +1465,13 @@ public final class HapiDataSource extends AbstractDataSource {
     }
     
     /**
-     * split the line using a state machine, keeping track of quotes.  Note newlines are not allowed
-     * in the quoted string.  Quotes are removed.  Thanks, ChatGPT!
+     * split the line, keeping track of quotes.  Note newlines are not allowed
+     * in the quoted string.  
      * @param line the line
      * @return the line fields.
      */
-    private static String[] lineSplit(String line) {
-        if (line == null) {
-            return new String[0];
-        }
-
-        ArrayList<String> result = new ArrayList<>();
-        StringBuilder field = new StringBuilder();
-        boolean inQuotes = false;
-        int len = line.length();
-
-        for (int i = 0; i < len; i++) {
-            char c = line.charAt(i);
-
-            if (c == '"') {
-                if (inQuotes) {
-                    if (i + 1 < len && line.charAt(i + 1) == '"') {
-                        field.append('"');
-                        i++;
-                    } else {
-                        inQuotes = false;
-                    }
-                } else {
-                    inQuotes = true;
-                }
-            } else if (c == ',' && !inQuotes) {
-                String s= field.toString();
-                result.add(s);
-                field.setLength(0);
-            } else {
-                if ( inQuotes || !Character.isWhitespace(c) ) {
-                    field.append(c);
-                }
-            }
-        }
-        result.add(field.toString());
-        return result.toArray(new String[0]);
-
+    public static String[] lineSplit(String line) {
+        return StringTools.lineSplit(line, ',');
     }
             
     protected static Datum parseTime( String stopDate ) throws ParseException {
