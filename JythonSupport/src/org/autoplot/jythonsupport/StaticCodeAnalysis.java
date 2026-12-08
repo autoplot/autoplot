@@ -17,7 +17,7 @@ import org.python.util.InteractiveInterpreter;
 
 /** Conservative static analysis for the Jython 2.2 AST. Never executes user code. */
 public class StaticCodeAnalysis {
-    private static final String VERSION = "0.8";
+    private static final String VERSION = "0.9";
 
     public static String getVersion() { return VERSION; }
     public enum ScriptContext { APPLICATION, DATA_SOURCE }
@@ -184,6 +184,8 @@ public class StaticCodeAnalysis {
         public final List<SimpleNode> argumentErrors = new ArrayList<>();
         public final List<SimpleNode> unpackingErrors = new ArrayList<>();
         public final List<SimpleNode> invalidOperations = new ArrayList<>();
+        public final List<SimpleNode> possiblyUndefined = new ArrayList<>();
+        public final List<JavaDiagnostic> typeChanges = new ArrayList<>();
         public final List<SimpleNode> undefined = new ArrayList<>();
         public final List<SimpleNode> unused = new ArrayList<>();
         public final List<SimpleNode> nonCallable = new ArrayList<>();
@@ -230,7 +232,10 @@ public class StaticCodeAnalysis {
                     && !scope.declarations.globals.contains(n.id);
             boolean known = flow.defined.contains(n.id) || (!local && predefined.contains(n.id));
             if (s != scope) known |= s.declarations.names.contains(n.id);
-            if (!known && !flow.dynamic && flow.reachable) result.undefined.add(n);
+            if (!known && !flow.dynamic && flow.reachable) {
+                if (defs != null && !defs.isEmpty()) result.possiblyUndefined.add(n);
+                else result.undefined.add(n);
+            }
         }
         /** Record a new definition and retire definitions overwritten on this path. */
         void bind(String name, SimpleNode node, boolean literal) {
@@ -286,6 +291,19 @@ public class StaticCodeAnalysis {
             ValueKind kind = kindOf(n.value);
             JavaValue javaValue = javaValue(n.value);
             for (exprType t : n.targets) {
+                if (t instanceof Name && javaValue != null) {
+                    Name name = (Name) t;
+                    JavaValue old = flow.javaValues.get(name.id);
+                    if (old != null && !old.classReference && !javaValue.classReference
+                            && !old.type.isAssignableFrom(javaValue.type)
+                            && !javaValue.type.isAssignableFrom(old.type)
+                            && !(numeric(old.type) && numeric(javaValue.type))
+                            && !references(n.value, name.id)) {
+                        result.typeChanges.add(new JavaDiagnostic(name, "Variable '" + name.id
+                                + "' changes type from " + old.type.getSimpleName()
+                                + " to " + javaValue.type.getSimpleName()));
+                    }
+                }
                 target(t, false);
                 if (t instanceof Name && javaValue != null) {
                     flow.javaValues.put(((Name) t).id, javaValue);
@@ -388,6 +406,47 @@ public class StaticCodeAnalysis {
             return true;
         }
 
+        boolean references(exprType expression, String name) throws Exception {
+            final boolean[] found = {false};
+            new Walker() {
+                @Override public Object visitName(Name n) {
+                    if (n.ctx == Name.Load && name.equals(n.id)) found[0] = true;
+                    return null;
+                }
+            }.walk(expression);
+            return found[0];
+        }
+
+        boolean numeric(Class<?> t) {
+            return Number.class.isAssignableFrom(t) || t == int.class || t == long.class
+                    || t == double.class || t == float.class || t == short.class || t == byte.class;
+        }
+
+        /** Prefer direct Java matches for known arguments; leave unknown conversions ambiguous. */
+        List<Method> returnCandidates(Call call, List<Method> methods) {
+            List<Method> arity = candidates(call, methods);
+            List<Method> best = new ArrayList<>();
+            int bestScore = Integer.MAX_VALUE;
+            for (Method method : arity) {
+                Class<?>[] params = method.getParameterTypes();
+                if (method.isVarArgs() || (params.length > 0 && params[0] == PyObject[].class)) return arity;
+                int score = 0;
+                for (int i = 0; i < params.length; i++) {
+                    JavaValue arg = javaValue(call.args[i]);
+                    if (arg == null || arg.classReference) return arity;
+                    Class<?> a = arg.type, p = params[i];
+                    if (a == p) continue;
+                    if (p.isAssignableFrom(a) && p != Object.class) score += 1;
+                    else if (numeric(a) && numeric(p)) score += 2;
+                    else if (p == Object.class) score += 3;
+                    else score += 10;
+                }
+                if (score < bestScore) { best.clear(); bestScore = score; }
+                if (score == bestScore) best.add(method);
+            }
+            return bestScore >= 10 ? arity : best;
+        }
+
         /** Only infer a return type when every arity-compatible overload agrees.
          * Jython conversions are deliberately not approximated by Java assignability. */
         List<Method> candidates(Call call, List<Method> methods) {
@@ -444,6 +503,12 @@ public class StaticCodeAnalysis {
 
         JavaValue javaValue(exprType expression) {
             if (flow.dynamic || !flow.reachable) return null;
+            if (expression instanceof Num) {
+                Object value = ((Num) expression).n;
+                return instanceType(value instanceof Float || value instanceof Double || value instanceof PyFloat
+                        ? double.class : value instanceof Long || value instanceof PyLong ? long.class : int.class);
+            }
+            if (expression instanceof Str) return instanceType(String.class);
             if (expression instanceof Name) {
                 String name = ((Name) expression).id;
                 JavaValue value = flow.javaValues.get(name);
@@ -493,7 +558,7 @@ public class StaticCodeAnalysis {
             List<Method> methods = callMethods(call);
             if (methods == null) return null;
             Class<?> type = null;
-            for (Method method : candidates(call, methods)) {
+            for (Method method : returnCandidates(call, methods)) {
                 if (type != null && type != method.getReturnType()) return null;
                 type = method.getReturnType();
             }
@@ -502,10 +567,7 @@ public class StaticCodeAnalysis {
 
         JavaValue instanceType(Class<?> type) {
             // Primitive and Python wrapper results have Python rather than Java semantics.
-            if (type == null || type.isPrimitive() || type == Object.class
-                    || type == String.class || PyObject.class.isAssignableFrom(type)
-                    || Number.class.isAssignableFrom(type)
-                    || type == Boolean.class || type == Character.class) return null;
+            if (type == null || type == Object.class || PyObject.class.isAssignableFrom(type)) return null;
             return new JavaValue(type, false);
         }
 
@@ -523,7 +585,8 @@ public class StaticCodeAnalysis {
                 Attribute a = (Attribute) call.func;
                 if (a.attr.startsWith("__")) return;
                 JavaValue receiver = javaValue(a.value);
-                if (receiver == null || javaValue(a) != null) return;
+                if (receiver == null || receiver.type.isPrimitive() || receiver.type == String.class
+                        || numeric(receiver.type) || javaValue(a) != null) return;
                 List<Method> methods = callMethods(call);
                 if (methods == null) return;
                 if (methods.isEmpty()) {
@@ -1254,8 +1317,37 @@ public class StaticCodeAnalysis {
 
     public static AnalysisResult analyze(String script, ScriptEnvironment env, String pwd) {
         try {
-            return analyzer(env, pwd).run((Module) org.python.core.parser.parse(script, "exec"));
+            return validatePositions(script, analyzer(env, pwd).run((Module) org.python.core.parser.parse(script, "exec")));
         } catch (Exception ex) { throw new IllegalStateException("Static analysis failed", ex); }
+    }
+
+    /** Repair uniquely identifiable names on the reported line. Keep uncertain diagnostics
+     * separately so legacy editor callers never paint unrelated text. */
+    private static AnalysisResult validatePositions(String script, AnalysisResult result) {
+        String[] lines = script.split("\\r?\\n", -1);
+        for (List<SimpleNode> nodes : Arrays.asList(result.undefined, result.unused, result.possiblyUndefined)) {
+            nodes.removeIf(node -> !validateName(lines, node));
+        }
+        result.typeChanges.removeIf(d -> !validateName(lines, d.node));
+        return result;
+    }
+
+    private static boolean validateName(String[] lines, SimpleNode node) {
+        if (!(node instanceof Name)) return true;
+        if (node.beginLine < 1 || node.beginLine > lines.length) return false;
+        String line = lines[node.beginLine - 1];
+        String name = ((Name) node).id;
+        java.util.regex.Matcher matcher = java.util.regex.Pattern.compile(
+                "(?<![\\w])" + java.util.regex.Pattern.quote(name) + "(?![\\w])").matcher(line);
+        int unique = -1, count = 0;
+        while (matcher.find()) {
+            if (matcher.start() == node.beginColumn - 1) return true;
+            unique = matcher.start();
+            count++;
+        }
+        if (count != 1) return false;
+        node.beginColumn = unique + 1;
+        return true;
     }
 
     private static final class QueryComplete extends RuntimeException { }
@@ -1298,7 +1390,7 @@ public class StaticCodeAnalysis {
             Set<String> functions, Map<String, List<Method>> javaFunctions) {
         Module module = (Module) org.python.core.parser.parse(script,"exec");
         try {
-            return new Analyzer(predefined, functions, javaFunctions).run(module);
+            return validatePositions(script, new Analyzer(predefined, functions, javaFunctions).run(module));
         }
         catch (Exception ex) {
             throw new IllegalStateException("Static analysis failed",ex);
