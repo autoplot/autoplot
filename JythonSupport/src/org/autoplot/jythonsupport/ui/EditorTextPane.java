@@ -518,66 +518,71 @@ public class EditorTextPane extends JEditorPane {
         String pwd= "";
           
         long t0= System.currentTimeMillis();
-        StaticCodeAnalysis.AnalysisResult result
-                = StaticCodeAnalysis.analyze(script, sc, pwd);
-        logger.log(Level.FINE, "StaticCodeAnalysis performed: {0}ms", System.currentTimeMillis()-t0);
+        
+        try {
+            StaticCodeAnalysis.AnalysisResult result
+                    = StaticCodeAnalysis.analyze(script, sc, pwd);
+            logger.log(Level.FINE, "StaticCodeAnalysis performed: {0}ms", System.currentTimeMillis()-t0);
 
-        // Unused assignments and imports are hints rather than errors.
-        for (SimpleNode n : result.unused) {
-            if (n instanceof Name && "_".equals(((Name) n).id)) {
-                continue;
+            // Unused assignments and imports are hints rather than errors.
+            for (SimpleNode n : result.unused) {
+                if (n instanceof Name && "_".equals(((Name) n).id)) {
+                    continue;
+                }
+
+                String message = "assigned but not read";
+
+                if (n instanceof aliasType) {
+                    message = "import not used";
+                }
+
+                annotateDiagnostic(n,
+                        EditorAnnotationsSupport.ANNO_CODE_HINT, message);
             }
 
-            String message = "assigned but not read";
+            // Undefined symbols.
+            showDiagnostics(result.undefined,
+                    EditorAnnotationsSupport.ANNO_WARNING,
+                    "name not assigned");
 
-            if (n instanceof aliasType) {
-                message = "import not used";
+            // Invalid operations on objects of known types.
+            showDiagnostics(result.nonCallable,
+                    EditorAnnotationsSupport.ANNO_WARNING,
+                    "object is not callable");
+
+            showDiagnostics(result.invalidOperations,
+                    EditorAnnotationsSupport.ANNO_WARNING,
+                    "invalid operation for this type of object");
+
+            // Suspicious but syntactically valid Python constructs.
+            showDiagnostics(result.discardedComparisons,
+                    EditorAnnotationsSupport.ANNO_WARNING,
+                    "comparison result is discarded; did you mean assignment?");
+
+            showDiagnostics(result.duplicateKeys,
+                    EditorAnnotationsSupport.ANNO_WARNING,
+                    "duplicate dictionary key");
+
+            showDiagnostics(result.unreachable,
+                    EditorAnnotationsSupport.ANNO_CODE_HINT,
+                    "unreachable code");
+
+            // Function signatures and assignment structure.
+            showDiagnostics(result.argumentErrors,
+                    EditorAnnotationsSupport.ANNO_WARNING,
+                    "incorrect function arguments");
+
+            showDiagnostics(result.unpackingErrors,
+                    EditorAnnotationsSupport.ANNO_WARNING,
+                    "incorrect number of values to unpack");
+
+            // Java reflection diagnostics already carry explanatory messages.
+            for (StaticCodeAnalysis.JavaDiagnostic d : result.javaDiagnostics) {
+                annotateDiagnostic(d.node,
+                        EditorAnnotationsSupport.ANNO_WARNING, d.message);
             }
-
-            annotateDiagnostic(n,
-                    EditorAnnotationsSupport.ANNO_CODE_HINT, message);
-        }
-
-        // Undefined symbols.
-        showDiagnostics(result.undefined,
-                EditorAnnotationsSupport.ANNO_WARNING,
-                "name not assigned");
-
-        // Invalid operations on objects of known types.
-        showDiagnostics(result.nonCallable,
-                EditorAnnotationsSupport.ANNO_WARNING,
-                "object is not callable");
-
-        showDiagnostics(result.invalidOperations,
-                EditorAnnotationsSupport.ANNO_WARNING,
-                "invalid operation for this type of object");
-
-        // Suspicious but syntactically valid Python constructs.
-        showDiagnostics(result.discardedComparisons,
-                EditorAnnotationsSupport.ANNO_WARNING,
-                "comparison result is discarded; did you mean assignment?");
-
-        showDiagnostics(result.duplicateKeys,
-                EditorAnnotationsSupport.ANNO_WARNING,
-                "duplicate dictionary key");
-
-        showDiagnostics(result.unreachable,
-                EditorAnnotationsSupport.ANNO_CODE_HINT,
-                "unreachable code");
-
-        // Function signatures and assignment structure.
-        showDiagnostics(result.argumentErrors,
-                EditorAnnotationsSupport.ANNO_WARNING,
-                "incorrect function arguments");
-
-        showDiagnostics(result.unpackingErrors,
-                EditorAnnotationsSupport.ANNO_WARNING,
-                "incorrect number of values to unpack");
-
-        // Java reflection diagnostics already carry explanatory messages.
-        for (StaticCodeAnalysis.JavaDiagnostic d : result.javaDiagnostics) {
-            annotateDiagnostic(d.node,
-                    EditorAnnotationsSupport.ANNO_WARNING, d.message);
+        } catch ( IllegalStateException ex ) {
+            logger.info("Syntax errors prevent static code analysis");
         }
     }
     
