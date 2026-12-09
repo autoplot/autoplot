@@ -16,7 +16,7 @@
         <p>
         <img alt="screenshot"  src="screen.png">
         </p>
-        <p><small>Collecting data for SeriesRenderer performance with <a href="https://github.com/autoplot/dev/blob/master/demos/2026/20261204/renderStress.jy">renderStress.jy</a>, with Das2 graphics refactoring planned soon.</small></p>
+        <p><small>Kitty Chaos finds bird sonds very interesting.  Autoplot <a href="https://github.com/autoplot/scripts/blob/master/formats/mp3/read_mp3.jyds">can read</a> mp3 files now.</small></p>
             <p>Autoplot allows plotting of data from many data sources, including remote CDF files and HAPI servers. 
 	   Datasets are identified with URIs, and by the URI's extension, data are loaded into one uniform data model.  Data are 
            then displayed by determining the rendering method and axis ranges to provide a useful display with interactive axes and
@@ -30,8 +30,9 @@
 
         <p>Autoplot's development is guided by feedback from those using it.  Thanks for your feedback!</p>
                 
-        <p>Bugfixes (2026-12-05):</p>
+        <p>Bugfixes (2026-12-09):</p>
         <ul>
+            <li>ChatGPT pointed out that the .wav reader should not assume fixed-length header.
             <li>DatumVector properly supports nominal data.
             <li>Corrections to PolarRenderer which was under-implemented for Rank 1 datasets.
         </ul>
@@ -52,6 +53,8 @@
         </ul>
         <p>Features:</p>
         <ul>
+            <li>ChatGPT-written mp3 reader added.
+            <li>StringTools.lineSplit added, was private method in HapiDataSource.
             <li><a href="https://sourceforge.net/p/autoplot/bugs/2766/">2766:</a>: Use new ChatGPT-written code for Static Code Analysis, which is much more precise.
             <li>SeriesRenderer can color the connectors now, switching color at the midpoint between two colored symbols.
         </ul>
