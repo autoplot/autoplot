@@ -620,7 +620,7 @@ public class InlineDataSourceEditorPanel extends javax.swing.JPanel implements D
             public Object getValueAt(int rowIndex, int columnIndex) {
                 String[] sss= ss[rowIndex].split(",");
                 if ( sss.length>columnIndex ) {
-                    return sss[columnIndex];
+                    return sss[columnIndex].trim();
                 } else {
                     return "";
                 }                
@@ -632,7 +632,7 @@ public class InlineDataSourceEditorPanel extends javax.swing.JPanel implements D
                 sss[col]= String.valueOf(v);
                 StringBuilder b= new StringBuilder(sss[0].replaceAll(",",""));
                 for ( int j=1; j<sss.length; j++ ) {
-                    b.append(',').append(sss[j].replaceAll(",",""));
+                    b.append(',').append(sss[j].trim().replaceAll(",",""));
                 }
                 ss[row]= b.toString();
             }
@@ -739,6 +739,8 @@ public class InlineDataSourceEditorPanel extends javax.swing.JPanel implements D
         }
         
         DefaultTableModel mtm= detectRichEventsList(uri);
+        
+        uri= uri.trim();
         
         if ( uri.length()==0 || Character.isDigit( uri.charAt(0) ) ) {
             int amp= uri.indexOf("&");

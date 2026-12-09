@@ -1135,6 +1135,7 @@ public class DataMashUp extends javax.swing.JPanel {
     public static boolean isDataMashupJythonInline( String jython ) {
         try {
             JythonInlineDescriptor desc= verifyJythonInline(jython);
+            if ( desc.uris.isEmpty() ) return false;
             String emptyScript= "vap+inline:ds";
             return !emptyScript.equals(desc.getAsJythonInline());
         } catch ( Exception ex ) {
