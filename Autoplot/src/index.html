@@ -16,7 +16,7 @@
         <p>
         <img alt="screenshot"  src="screen.png">
         </p>
-        <p><small>Kitty Chaos finds bird sonds very interesting.  Autoplot <a href="https://github.com/autoplot/scripts/blob/master/formats/mp3/read_mp3.jyds">can read</a> mp3 files now.</small></p>
+        <p><small>Kitty Chaos finds bird sounds very interesting.  Autoplot <a href="https://github.com/autoplot/scripts/blob/master/formats/mp3/read_mp3.jyds">can read</a> mp3 files now.</small></p>
             <p>Autoplot allows plotting of data from many data sources, including remote CDF files and HAPI servers. 
 	   Datasets are identified with URIs, and by the URI's extension, data are loaded into one uniform data model.  Data are 
            then displayed by determining the rendering method and axis ranges to provide a useful display with interactive axes and
@@ -32,6 +32,7 @@
                 
         <p>Bugfixes (2026-12-09):</p>
         <ul>
+            <li><a href="https://sourceforge.net/p/autoplot/bugs/2933/">2933</a>: vap+inline:    0,949;     1,662;     ..." is properly handled as a table of numbers.
             <li>ChatGPT pointed out that the .wav reader should not assume fixed-length header.
             <li>DatumVector properly supports nominal data.
             <li>Corrections to PolarRenderer which was under-implemented for Rank 1 datasets.
