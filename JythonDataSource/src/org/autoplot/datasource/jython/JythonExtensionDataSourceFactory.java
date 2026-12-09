@@ -55,8 +55,8 @@ public class JythonExtensionDataSourceFactory extends AbstractDataSourceFactory 
             case "vap+tfcat":
                 script= "https://github.com/autoplot/scripts/blob/master/formats/tfcat/tfcat.jyds";
                 break;
-            case "mp3":
-                script= "https://github.com/autoplot/scripts/blob/master/formats/mp3/read_mp3.jydss";
+            case "vap+mp3":
+                script= "https://github.com/autoplot/scripts/blob/master/formats/mp3/read_mp3.jyds";
                 break;
             default:
                 try {
