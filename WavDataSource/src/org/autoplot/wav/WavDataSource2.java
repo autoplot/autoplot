@@ -1,11 +1,9 @@
-/*
- * To change this template, choose Tools | Templates
- * and open the template in the editor.
- */
 
 package org.autoplot.wav;
 
 import java.io.File;
+import java.io.IOException;
+import java.io.RandomAccessFile;
 import java.net.URI;
 import java.net.URL;
 import java.util.HashMap;
@@ -27,8 +25,9 @@ import org.autoplot.datasource.DataSetURI;
 import org.autoplot.datasource.URISplit;
 
 /**
- * This version of the DataSource works by wrapping BinaryDataSource.  It
- * reads in the wav header, then creates a URI for the BinaryDataSource.
+ * This version of the DataSource works by wrapping BinaryDataSource. It reads in the wav header, then creates a URI for the
+ * BinaryDataSource.
+ *
  * @author jbf
  */
 public class WavDataSource2 extends AbstractDataSource {
@@ -45,12 +44,24 @@ public class WavDataSource2 extends AbstractDataSource {
         AudioFormat audioFormat = fileFormat.getFormat();
 
         // See http://www.topherlee.com/software/pcm-tut-wavformat.html which says the header is 44 bytes.
-        int headerLength= 44;
+        WavDataChunk chunk = findDataChunk(wavFile);
 
+        long lheaderLength = chunk.offset;
+        int headerLength= (int)lheaderLength;
+        if ( lheaderLength>Integer.MAX_VALUE ) {
+            throw new IllegalArgumentException("file is too big, more than 2GB is not yet supported");
+        }
+        
         int frameSize = audioFormat.getFrameSize();
-        int frameCount = (int) ( ( wavFile.length() - headerLength ) / frameSize );
+
+        long lframeCount = chunk.length / frameSize;
+        int frameCount= (int)lframeCount;
+        if ( lframeCount>Integer.MAX_VALUE ) {
+            throw new IllegalArgumentException("frame count is too big, more than 2GB is not yet supported");
+        }
+
         int bits = audioFormat.getSampleSizeInBits();
-        int frameOffset=0;
+        int frameOffset = 0;
 
         if ( params.get("offset")!=null ) {
             double offsetSeconds= Double.parseDouble( params.get( "offset" ) );
@@ -109,7 +120,7 @@ public class WavDataSource2 extends AbstractDataSource {
 
         BinaryDataSource bds= new BinaryDataSource( lurl.toURI() );
         MutablePropertyDataSet result= (BufferDataSet) bds.getDataSet( new NullProgressMonitor() );
-        
+
         MutablePropertyDataSet timeTags= new TagGenDataSet( frameCount, 1./audioFormat.getSampleRate(), 0., Units.seconds );
         result.putProperty( QDataSet.DEPEND_0, timeTags );
 
@@ -129,6 +140,61 @@ public class WavDataSource2 extends AbstractDataSource {
         properties.put( "frame rate", audioFormat.getFrameRate() );
         properties.put( "bits", audioFormat.getSampleSizeInBits() );
         return properties;
+    }
+
+    private static class WavDataChunk {
+
+        final long offset;
+        final long length;
+
+        WavDataChunk(long offset, long length) {
+            this.offset = offset;
+            this.length = length;
+        }
+    }
+
+    private static WavDataChunk findDataChunk(File file)
+            throws IOException {
+
+        try (RandomAccessFile in = new RandomAccessFile(file, "r")) {
+
+            int riff = in.readInt();
+            if (riff != 0x52494646) { // RIFF
+                throw new IOException("Not a RIFF file");
+            }
+
+            long riffSize = Integer.toUnsignedLong(
+                    Integer.reverseBytes(in.readInt()));
+
+            if (in.readInt() != 0x57415645) { // WAVE
+                throw new IOException("Not a WAVE file");
+            }
+
+            long end = Math.min(in.length(), 8L + riffSize);
+
+            while (in.getFilePointer() + 8 <= end) {
+
+                int id = in.readInt();
+
+                long size = Integer.toUnsignedLong(
+                        Integer.reverseBytes(in.readInt()));
+
+                long offset = in.getFilePointer();
+
+                if (offset + size > end) {
+                    throw new IOException("Truncated WAV chunk");
+                }
+
+                if (id == 0x64617461) { // data
+                    return new WavDataChunk(offset, size);
+                }
+
+                // RIFF chunks are padded to even byte boundaries.
+                in.seek(offset + size + (size & 1));
+            }
+
+            throw new IOException("No WAV data chunk found");
+        }
     }
 
 }
