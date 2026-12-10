@@ -1000,22 +1000,13 @@ exists or setup the property manually. For example like this:
         <ant antfile="${project.NetCdfDataSource}/build.xml" inheritall="false" target="jar">
             <property name="deploy.on.save" value="false"/>
         </ant>
-        <ant antfile="${project.OpenDapDataSource}/build.xml" inheritall="false" target="jar">
-            <property name="deploy.on.save" value="false"/>
-        </ant>
         <ant antfile="${project.PDSDataSource}/build.xml" inheritall="false" target="jar">
-            <property name="deploy.on.save" value="false"/>
-        </ant>
-        <ant antfile="${project.PDSPPIDataSource}/build.xml" inheritall="false" target="jar">
             <property name="deploy.on.save" value="false"/>
         </ant>
         <ant antfile="${project.QDataSet}/build.xml" inheritall="false" target="jar">
             <property name="deploy.on.save" value="false"/>
         </ant>
         <ant antfile="${project.QStream}/build.xml" inheritall="false" target="jar">
-            <property name="deploy.on.save" value="false"/>
-        </ant>
-        <ant antfile="${project.TsdsDataSource}/build.xml" inheritall="false" target="jar">
             <property name="deploy.on.save" value="false"/>
         </ant>
         <ant antfile="${project.Autoplot}/build.xml" inheritall="false" target="jar">
@@ -1708,12 +1699,9 @@ exists or setup the property manually. For example like this:
         <ant antfile="${project.JythonDataSource}/build.xml" inheritall="false" target="clean"/>
         <ant antfile="${project.JythonSupport}/build.xml" inheritall="false" target="clean"/>
         <ant antfile="${project.NetCdfDataSource}/build.xml" inheritall="false" target="clean"/>
-        <ant antfile="${project.OpenDapDataSource}/build.xml" inheritall="false" target="clean"/>
         <ant antfile="${project.PDSDataSource}/build.xml" inheritall="false" target="clean"/>
-        <ant antfile="${project.PDSPPIDataSource}/build.xml" inheritall="false" target="clean"/>
         <ant antfile="${project.QDataSet}/build.xml" inheritall="false" target="clean"/>
         <ant antfile="${project.QStream}/build.xml" inheritall="false" target="clean"/>
-        <ant antfile="${project.TsdsDataSource}/build.xml" inheritall="false" target="clean"/>
         <ant antfile="${project.Autoplot}/build.xml" inheritall="false" target="clean"/>
         <ant antfile="${project.WavDataSource}/build.xml" inheritall="false" target="clean"/>
         <ant antfile="${project.dasCore}/build.xml" inheritall="false" target="clean"/>
