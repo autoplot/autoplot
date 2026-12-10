@@ -253,19 +253,12 @@ public class EditorAnnotationsSupport {
 
     private Annotation annotationAt(int offset) {
 
-        int annoOffset;
-        SortedMap<Integer, Annotation> head = annotations.headMap(offset);
-        if (head.isEmpty()) {
-            return null;
-        } else {
-            annoOffset = head.lastKey();
+        for ( Annotation ann: annotations.headMap(offset).values() ) {
+            if (ann.len > offset - ann.offset) {
+                return ann;
+            }
         }
-        Annotation ann = annotations.get(annoOffset);
-        if (ann.len > offset - ann.offset) {
-            return ann;
-        } else {
-            return null;
-        }
+        return null;
     }
     
     /**
