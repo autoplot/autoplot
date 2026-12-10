@@ -24,7 +24,7 @@
                     <path-in-war>WEB-INF/lib</path-in-war>
                 </library>
                 <library dirs="200">
-                    <file>${reference.CDFJavaDataSource.jar}</file>
+                    <file>${reference.CdfJavaDataSource.jar}</file>
                     <path-in-war>WEB-INF/lib</path-in-war>
                 </library>
                 <library dirs="200">
