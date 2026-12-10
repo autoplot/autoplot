@@ -35,6 +35,7 @@ import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import javax.swing.text.BadLocationException;
 import javax.swing.text.DefaultEditorKit;
+import javax.swing.text.Document;
 import javax.swing.text.Element;
 import jsyntaxpane.SyntaxStyle;
 import jsyntaxpane.SyntaxStyles;
@@ -54,6 +55,7 @@ import org.autoplot.jythonsupport.MathematicaJythonConverter;
 import org.autoplot.jythonsupport.ScriptDocumentationPanel;
 import static org.das2.jythoncompletion.JythonCompletionTask.CLIENT_PROPERTY_INTERPRETER_PROVIDER;
 import org.das2.jythoncompletion.JythonInterpreterProvider;
+import org.python.core.PySyntaxError;
 
 /**
  *
@@ -920,7 +922,21 @@ public final class EditorContextMenu {
                 @Override
                 public void actionPerformed(ActionEvent e) {
                     LoggerManager.logGuiEvent(e);
-                    editor.doStaticCodeAnalysis();
+                    try {
+                        editor.doStaticCodeAnalysis();
+                    } catch (IllegalStateException ex) {
+                        if (ex.getCause() instanceof PySyntaxError) {
+                            PySyntaxError se = (PySyntaxError) ex.getCause();
+                            try {
+                                editor.getEditorAnnotationsSupport().annotateError(se,0);
+                            } catch (BadLocationException ex1) {
+                                logger.warning("unable to annotate syntax error location");
+                            }
+                            
+                        } else {
+                            throw ex;
+                        }
+                    }                        
                 }
             } );
             mi.setToolTipText("Run Static Code Analysis, looking for unused symbols which might hint at a semmantic error.");

@@ -269,22 +269,132 @@ public class EditorAnnotationsSupport {
     }
     
     /**
-     * mark the error in the editor by looking at the python exception to get the line number.
-     * @param ex the python exception
-     * @param offset line offset from beginning of file where execution began.
-     * @throws javax.swing.text.BadLocationException
+     * Mark the location of a Python exception in the editor. For syntax errors, attempt to refine the parser's reported location to
+     * identify the actual cause of the error.
+     *
+     * @param ex the Python exception
+     * @param offset line offset from beginning of file where execution began, often zero.
+     * @throws BadLocationException
      */
-    public void annotateError(PyException ex, int offset) throws BadLocationException {
+    public void annotateError(PyException ex, int offset)
+            throws BadLocationException {
+
+        logger.log(Level.SEVERE, ex.getMessage(), ex);
+
         if (ex instanceof PySyntaxError) {
-            logger.log(Level.SEVERE, ex.getMessage(), ex);
-            int lineno = offset + ((PyInteger) ex.value.__getitem__(1).__getitem__(1)).getValue();
-            //int col = ((PyInteger) ex.value.__getitem__(1).__getitem__(2)).getValue();
-            annotateLine(lineno, "error", ex.toString());
-        } else {
-            logger.log(Level.SEVERE, ex.getMessage(), ex);
-            annotateLine(offset + ex.traceback.tb_lineno, "error", ex.toString());
+
+            // SyntaxError.value is a tuple:
+            // (message, (filename, lineno, offset, text))
+            PyObject details = ex.value.__getitem__(1);
+
+            int lineno = offset
+                    + ((PyInteger) details.__getitem__(1)).getValue();
+
+            int column = -1;
+
+            PyObject pyColumn = details.__getitem__(2);
+            if (pyColumn instanceof PyInteger) {
+                column = ((PyInteger) pyColumn).getValue();
+            }
+
+            Document doc = editorPanel.getDocument();
+            Element root = doc.getDefaultRootElement();
+
+            // The parser can report an error beyond the last line,
+            // particularly when it encounters an unexpected EOF.
+            lineno = Math.max(1,
+                    Math.min(lineno, root.getElementCount()));
+
+            Element lineElement = root.getElement(lineno - 1);
+
+            int start = lineElement.getStartOffset();
+            int end = Math.min(lineElement.getEndOffset(),
+                    doc.getLength());
+
+            String lineText = doc.getText(start, end - start);
+
+            // Do not include the newline in the column calculation.
+            while (lineText.endsWith("\n")
+                    || lineText.endsWith("\r")) {
+                lineText = lineText.substring(
+                        0, lineText.length() - 1);
+            }
+
+            boolean validColumn = column > 0;
+
+            // If the parser did not provide a useful column,
+            // examine the entire line.
+            if (!validColumn) {
+                column = lineText.length() + 1;
+            }
+
+            column = Math.min(column, lineText.length() + 1);
+
+            String script = doc.getText(0, doc.getLength());
+
+            SyntaxErrorRefiner.Location loc
+                    = SyntaxErrorRefiner.refine(
+                            script, lineno, column, ex.toString());
+
+            // Validate the refined location before annotating.
+            int refinedLine = Math.max(1,
+                    Math.min(loc.line, root.getElementCount()));
+
+            Element refinedElement
+                    = root.getElement(refinedLine - 1);
+
+            int refinedStart = refinedElement.getStartOffset();
+            int refinedEnd = Math.min(
+                    refinedElement.getEndOffset(), doc.getLength());
+
+            String refinedText = doc.getText(
+                    refinedStart, refinedEnd - refinedStart);
+
+            while (refinedText.endsWith("\n")
+                    || refinedText.endsWith("\r")) {
+                refinedText = refinedText.substring(
+                        0, refinedText.length() - 1);
+            }
+
+            boolean refined = loc.line != lineno
+                    || loc.column != column
+                    || !ex.toString().equals(loc.message);
+
+            if (refinedText.length() == 0
+                    || (!validColumn && !refined)) {
+
+                // No meaningful character position is available.
+                annotateLine(refinedLine, "error", loc.message);
+
+            } else {
+
+                int col = Math.max(1,
+                        Math.min(loc.column, refinedText.length()));
+
+                int endCol = Math.min(
+                        col + Math.max(1, loc.length),
+                        refinedText.length() + 1);
+
+                annotateChars(refinedLine, col, endCol,
+                        "error", loc.message, null);
+            }
+
+            if (refined) {
+                logger.log(Level.FINE,
+                        "Syntax error location refined "
+                        + "from {0}:{1} to {2}:{3}",
+                        new Object[]{
+                            lineno, column, loc.line, loc.column
+                        });
+            }
+
+        } else if (ex.traceback != null) {
+
+            annotateLine(offset + ex.traceback.tb_lineno,
+                    "error", ex.toString());
         }
     }
+
 
     /**
      * highlite the line by setting the background to color.  null clears the highlite.
@@ -467,6 +577,21 @@ public class EditorAnnotationsSupport {
                     {
                         SquigglePainter red= new SquigglePainter( Color.RED );
                         try {
+                            if ( i1-i0<2 ) {
+                                Element root = editorPanel.getDocument().getDefaultRootElement();
+                                int lineno = root.getElementIndex(i0) + 1;
+                                Element line = root.getElement(lineno - 1);
+                                SimpleMarker mark2= new SimpleMarker( new Color(255,0,0,70) );
+                                editorPanel.getHighlighter()
+                                        .addHighlight(line.getStartOffset(), line.getEndOffset(), mark2 );
+                                Annotation ann = new Annotation();
+                                ann.len = line.getEndOffset() - line.getStartOffset();
+                                ann.offset = line.getStartOffset();
+                                ann.text = text;
+                                ann.marker= mark2;
+                                ann.highlightInfo= null;
+                                annotations.put(ann.offset, ann);
+                            }
                             highlightInfo= editorPanel.getHighlighter().addHighlight(i0, i1, red);
                         } catch (BadLocationException ex) {
                             Logger.getLogger(EditorAnnotationsSupport.class.getName()).log(Level.SEVERE, null, ex);

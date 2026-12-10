@@ -80,6 +80,7 @@ import org.autoplot.jythonsupport.SimplifyScriptSupport;
 import org.autoplot.jythonsupport.StaticCodeAnalysis;
 import org.autoplot.jythonsupport.StaticCodeAnalysis.ScriptContext;
 import org.das2.qstream.StreamException;
+import org.das2.util.FileUtil;
 import org.python.core.PySyntaxError;
 import org.python.parser.ast.Attribute;
 import org.python.parser.ast.Call;
@@ -503,11 +504,21 @@ public class EditorTextPane extends JEditorPane {
     
     /**
      * do static analysis on code and highlite results.
+     * @throws IllegalArgumentException when the code cannot be parsed.
      */
-    void doStaticCodeAnalysis() {
+    void doStaticCodeAnalysis() throws IllegalStateException {
         support.clearAnnotations();
 
         String script = getText();
+        doStaticCodeAnalysis(script);
+    }
+
+    /**
+     * do static analysis on code and highlite the results.  Script is
+     * passed in so that it can be a subset of the editor code in the future.
+     * @throws IllegalArgumentException when the code cannot be parsed.
+     */
+    void doStaticCodeAnalysis( String script ) throws IllegalStateException {
 
         // Analyze the script once, collecting all categories of diagnostics.
 
@@ -519,71 +530,68 @@ public class EditorTextPane extends JEditorPane {
           
         long t0= System.currentTimeMillis();
         
-        try {
-            StaticCodeAnalysis.AnalysisResult result
-                    = StaticCodeAnalysis.analyze(script, sc, pwd);
-            logger.log(Level.FINE, "StaticCodeAnalysis performed: {0}ms", System.currentTimeMillis()-t0);
+        StaticCodeAnalysis.AnalysisResult result
+                = StaticCodeAnalysis.analyze(script, sc, pwd);
+        logger.log(Level.FINE, "StaticCodeAnalysis performed: {0}ms", System.currentTimeMillis()-t0);
 
-            // Unused assignments and imports are hints rather than errors.
-            for (SimpleNode n : result.unused) {
-                if (n instanceof Name && "_".equals(((Name) n).id)) {
-                    continue;
-                }
-
-                String message = "assigned but not read";
-
-                if (n instanceof aliasType) {
-                    message = "import not used";
-                }
-
-                annotateDiagnostic(n,
-                        EditorAnnotationsSupport.ANNO_CODE_HINT, message);
+        // Unused assignments and imports are hints rather than errors.
+        for (SimpleNode n : result.unused) {
+            if (n instanceof Name && "_".equals(((Name) n).id)) {
+                continue;
             }
 
-            // Undefined symbols.
-            showDiagnostics(result.undefined,
-                    EditorAnnotationsSupport.ANNO_WARNING,
-                    "name not assigned");
+            String message = "assigned but not read";
 
-            // Invalid operations on objects of known types.
-            showDiagnostics(result.nonCallable,
-                    EditorAnnotationsSupport.ANNO_WARNING,
-                    "object is not callable");
-
-            showDiagnostics(result.invalidOperations,
-                    EditorAnnotationsSupport.ANNO_WARNING,
-                    "invalid operation for this type of object");
-
-            // Suspicious but syntactically valid Python constructs.
-            showDiagnostics(result.discardedComparisons,
-                    EditorAnnotationsSupport.ANNO_WARNING,
-                    "comparison result is discarded; did you mean assignment?");
-
-            showDiagnostics(result.duplicateKeys,
-                    EditorAnnotationsSupport.ANNO_WARNING,
-                    "duplicate dictionary key");
-
-            showDiagnostics(result.unreachable,
-                    EditorAnnotationsSupport.ANNO_CODE_HINT,
-                    "unreachable code");
-
-            // Function signatures and assignment structure.
-            showDiagnostics(result.argumentErrors,
-                    EditorAnnotationsSupport.ANNO_WARNING,
-                    "incorrect function arguments");
-
-            showDiagnostics(result.unpackingErrors,
-                    EditorAnnotationsSupport.ANNO_WARNING,
-                    "incorrect number of values to unpack");
-
-            // Java reflection diagnostics already carry explanatory messages.
-            for (StaticCodeAnalysis.JavaDiagnostic d : result.javaDiagnostics) {
-                annotateDiagnostic(d.node,
-                        EditorAnnotationsSupport.ANNO_WARNING, d.message);
+            if (n instanceof aliasType) {
+                message = "import not used";
             }
-        } catch ( IllegalStateException ex ) {
-            logger.info("Syntax errors prevent static code analysis");
+
+            annotateDiagnostic(n,
+                    EditorAnnotationsSupport.ANNO_CODE_HINT, message);
         }
+
+        // Undefined symbols.
+        showDiagnostics(result.undefined,
+                EditorAnnotationsSupport.ANNO_WARNING,
+                "name not assigned");
+
+        // Invalid operations on objects of known types.
+        showDiagnostics(result.nonCallable,
+                EditorAnnotationsSupport.ANNO_WARNING,
+                "object is not callable");
+
+        showDiagnostics(result.invalidOperations,
+                EditorAnnotationsSupport.ANNO_WARNING,
+                "invalid operation for this type of object");
+
+        // Suspicious but syntactically valid Python constructs.
+        showDiagnostics(result.discardedComparisons,
+                EditorAnnotationsSupport.ANNO_WARNING,
+                "comparison result is discarded; did you mean assignment?");
+
+        showDiagnostics(result.duplicateKeys,
+                EditorAnnotationsSupport.ANNO_WARNING,
+                "duplicate dictionary key");
+
+        showDiagnostics(result.unreachable,
+                EditorAnnotationsSupport.ANNO_CODE_HINT,
+                "unreachable code");
+
+        // Function signatures and assignment structure.
+        showDiagnostics(result.argumentErrors,
+                EditorAnnotationsSupport.ANNO_WARNING,
+                "incorrect function arguments");
+
+        showDiagnostics(result.unpackingErrors,
+                EditorAnnotationsSupport.ANNO_WARNING,
+                "incorrect number of values to unpack");
+
+        // Java reflection diagnostics already carry explanatory messages.
+        for (StaticCodeAnalysis.JavaDiagnostic d : result.javaDiagnostics) {
+            annotateDiagnostic(d.node,
+                    EditorAnnotationsSupport.ANNO_WARNING, d.message);
+        }
+        
     }
     
     protected void showWriteWithoutRead() {
@@ -877,19 +885,7 @@ public class EditorTextPane extends JEditorPane {
      * @throws IOException 
      */
     public static String loadFileToString( File f ) throws FileNotFoundException, IOException {
-        BufferedReader r = null;
-        StringBuilder buf = new StringBuilder();
-        try {
-            r = new BufferedReader( new InputStreamReader( new FileInputStream(f) ));
-            String s = r.readLine();
-            while (s != null) {
-                buf.append(s).append("\n");
-                s = r.readLine();
-            }
-        } finally {
-            if ( r!=null ) r.close();
-        }
-        return buf.toString();
+        return FileUtil.readFileToString(f);
     }
 
     public void loadFile( File f ) throws FileNotFoundException, IOException {
