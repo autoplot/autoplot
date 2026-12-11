@@ -39,7 +39,10 @@ import org.das2.qds.DataSetUtil;
 import org.das2.qds.MutablePropertyDataSet;
 import org.das2.qds.QDataSet;
 import org.autoplot.datasource.URISplit;
+import org.das2.datum.DatumRangeUtil;
 import org.das2.datum.TimeParser;
+import org.das2.datum.TimeUtil;
+import org.das2.datum.UnitsUtil;
 import org.das2.jythoncompletion.JavadocLookup;
 import org.das2.qds.LDataSet;
 import org.das2.qds.ops.Ops;
@@ -513,6 +516,9 @@ public class JythonOps {
      * <li>max -- maximum value allowed, and for timerange parameter this is interpreted as time range.
      * <li>format -- if URI template with $Y etc, then reformat with this, if starts with % then reformat double.
      * <li>values -- list/array of allowed values
+     * <li>examples -- list/array of example values
+     * <li>minWidth -- maximum width of the range, parsed as a Datum.
+     * <li>maxWidth -- maximum width of the range, parsed as a Datum.
      * </ul>
      * @param name the parameter name or null (None), where "timerange" is special.
      * @param v the value
@@ -562,6 +568,33 @@ public class JythonOps {
                 if ( drv.width().value()>0 ) {
                     logger.info("timerange clipped to meet min and max");
                     v= drv.toString();
+                }
+            }
+            String[] pp= new String[] { "maxWidth", "minWidth" };
+            for ( String p : pp ) {
+                String width= constraint.getOrDefault(p, "" ).toString();
+                if ( width.length()>0 ) {
+                    Datum dwidth=null;
+                    if ( UnitsUtil.isTimeLocation(drv.getUnits()) && width.startsWith("P") ) {
+                        try {
+                            int[] duration= DatumRangeUtil.parseISO8601Duration(width);
+                            dwidth= TimeUtil.toDatumDuration(duration);
+                        } catch ( ParseException ex ) {
+                            logger.log(Level.WARNING, "String fails to parse as ISO8601 duration: {0}", width);
+                        }
+                    }
+                    if ( dwidth==null ) {
+                        dwidth= Ops.datum(width);
+                    }
+                    if ( p.startsWith("max") ) {
+                        if ( drv.width().gt(dwidth) ) {
+                            throw new IllegalArgumentException(String.format("value for %s is greater than maxWidth %s: %s",name,width,v));
+                        }
+                    } else {
+                        if ( drv.width().lt(dwidth) ) {
+                            throw new IllegalArgumentException(String.format("value for %s is less than minWidth %s: %s",name,width,v));
+                        }
+                    }
                 }
             }
         } else {
