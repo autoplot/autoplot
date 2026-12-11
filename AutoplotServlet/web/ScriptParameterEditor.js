@@ -8,8 +8,17 @@ function initializeParameterEditor(row) {
 
     if (checkbox) {
         // The named hidden input is the only submitted checkbox value.
-        checkbox.addEventListener('change', () => {
+        function synchronizeCheckbox() {
             field.value = checkbox.checked ? checkbox.dataset.true : checkbox.dataset.false;
+        }
+
+        checkbox.addEventListener('change', synchronizeCheckbox);
+
+        // Read the actual checkbox state when the browser constructs the request.
+        // This also covers programmatic changes that do not fire a change event.
+        field.form.addEventListener('formdata', event => {
+            synchronizeCheckbox();
+            event.formData.set(field.name, field.value);
         });
     }
 
