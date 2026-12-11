@@ -19,6 +19,13 @@ import java.lang.reflect.Array;
 import java.net.UnknownHostException;
 import java.nio.file.Paths;
 import java.util.Date;
+import java.util.concurrent.*;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.TreeMap;
+import java.util.UUID;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -67,6 +74,34 @@ import org.python.util.PythonInterpreter;
  * @author jbf
  */
 public class ScriptGUIServlet extends HttpServlet {
+
+    private final ScriptJobManager jobs = new ScriptJobManager();
+
+    @Override
+    public void destroy() {
+        jobs.close();
+        super.destroy();
+    }
+
+    private static String encode(String s) throws IOException {
+        return java.net.URLEncoder.encode(s, "UTF-8");
+    }
+
+    private static String productKey(Map<String,String> params) throws IOException {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            for (Entry<String,String> e : new TreeMap<>(params).entrySet()) {
+                digest.update((encode(e.getKey()) + "=" + encode(e.getValue()) + "&").getBytes(StandardCharsets.UTF_8));
+            }
+            StringBuilder b = new StringBuilder();
+            for (byte v : digest.digest()) {
+                b.append(String.format("%02x", v & 255));
+            }
+            return b.toString();
+        } catch (java.security.NoSuchAlgorithmException ex) {
+            throw new IOException(ex);
+        }
+    }
 
     static final Logger logger= Logger.getLogger("autoplot.servlet.scriptgui");
     
@@ -168,6 +203,11 @@ public class ScriptGUIServlet extends HttpServlet {
     protected void processRequest(HttpServletRequest request, HttpServletResponse response)
             throws ServletException, IOException {
  
+        if (request.getParameter("rangeAction") != null) {
+            ScriptParameterEditor.navigate(request, response);
+            return;
+        }
+
         String script= request.getParameter("script");
         
         if ( script==null ) {
@@ -196,6 +236,35 @@ public class ScriptGUIServlet extends HttpServlet {
         long t0= System.currentTimeMillis();
         String key= request.getParameter("key");
         if ( key==null ) key="";
+        if (!key.isEmpty() && !key.matches("[a-zA-Z0-9-]{1,100}")) {
+            response.sendError(400);
+            return;
+        }
+        if (request.getParameter("liveConsole") != null) {
+            response.setContentType("text/plain;charset=UTF-8");
+            response.setHeader("Cache-Control", "no-store");
+            File f = getKeyFile(key, ".txt");
+            if (!f.isFile()) f = getKeyFile(key, ".txt.t");
+            if (f.isFile()) {
+                try (java.io.RandomAccessFile in = new java.io.RandomAccessFile(f, "r")) {
+                    long length = in.length();
+                    in.seek(Math.max(0, length-65536));
+                    byte[] bytes = new byte[(int)Math.min(length,65536)];
+                    in.readFully(bytes);
+                    response.getWriter().print(new String(bytes, StandardCharsets.UTF_8));
+                }
+            }
+            return;
+        }
+        if (request.getParameter("progress") != null) {
+            response.setContentType("text/plain;charset=UTF-8");
+            response.setHeader("Cache-Control", "no-store");
+            ScriptJobManager.Job job = jobs.get(key);
+            if (job != null) response.getWriter().print(job.snapshot());
+            else if (getKeyFile(key, ".png").isFile()) response.getWriter().print("ready|-1|0|Cached product");
+            else response.sendError(404);
+            return;
+        }
         
         logger.log( Level.INFO, "enter ScriptGUIServlet: {0} {1}", new Object[] { mode, key } );
         
@@ -206,7 +275,7 @@ public class ScriptGUIServlet extends HttpServlet {
             Entry e= (Entry)o;
             String value= Array.get(e.getValue(),0).toString();
             ssparams.put( e.getKey().toString(), value );
-            sbparams.append("&").append(e.getKey().toString()).append("=").append(value);
+            if (!"recalculate".equals(e.getKey()) && !"key".equals(e.getKey())) sbparams.append("&").append(encode(e.getKey().toString())).append("=").append(encode(value));
         }
         String sparams= sbparams.toString();
 
@@ -216,14 +285,15 @@ public class ScriptGUIServlet extends HttpServlet {
         String pwd= split.path;
         String name= split.file.substring(split.path.length());
                 
-        File scriptFile= DataSetURI.getFile( script, new NullProgressMonitor() );
-        script= FileUtil.readFileToString(scriptFile);            
+        if (!mode.equals("img") && !mode.equals("text")) {
+            File scriptFile= DataSetURI.getFile(script, new NullProgressMonitor());
+            script= FileUtil.readFileToString(scriptFile);
+        }            
         
         if ( request.getParameter("img")!=null ) {
             
-            if ( !( getKeyFile( key,".png.t" ).exists() || getKeyFile( key,".png" ).exists() ) ) {
-                throw new IOException( "invalid key: "+key );
-            } 
+            jobs.await(key, TIMEOUT_SCRIPT);
+            response.setContentType("image/png");
             writeOutputImage( key, response );
 
         } else if ( "Print SVG".equals( request.getParameter("printsvg") ) ) {
@@ -249,65 +319,33 @@ public class ScriptGUIServlet extends HttpServlet {
             
         } else if ( request.getParameter("text")!=null ) {
             
-            if ( !( getKeyFile( key,".txt.t" ).exists() || getKeyFile( key,".txt" ).exists() ) ) {
-                throw new IOException( "invalid key: "+key );
-            } 
+            try {
+                jobs.await(key, TIMEOUT_SCRIPT);
+            } catch (IOException ex) {
+                if (!getKeyFile(key, ".txt").isFile()) {
+                    throw ex;
+                }
+            }
+            response.setContentType("text/plain;charset=UTF-8");
             writeOutputText( key, response );
             
         } else {
 
-            // key= String.format( "%06d", (int)( Math.random() * 100000 ) );
-            key = String.format( "%010d", Math.abs(sparams.hashCode()) );
-
+            ssparams.remove("recalculate");
+            ssparams.remove("key");
+            String product = productKey(ssparams);
+            final String source = script;
+            final String[] args = ssparams.entrySet().stream().map(e -> e.getKey()+"="+e.getValue()).toArray(String[]::new);
+            final String client = SecurityUtil.clientId(request);
+            final String agent = request.getHeader("User-Agent");
+            boolean force = "1".equals(request.getParameter("recalculate"));
+            ScriptJobManager.Job job = jobs.submit(product, getKeyFile(product, ".latest"), force,
+                execution -> {
+                    startScript(execution.id, scriptURI, source, name, args, pwd, client, agent, execution);
+                });
+            key = job.id;
             writeParametersForm(key, response, pwd, script, ssparams, name, scriptURI, sparams);
-            
-            String[] ss= new String[ssparams.size()];
-            int i=0;
-            for ( Entry<String,String> e: ssparams.entrySet() ) {
-                ss[i] = e.getKey() + "=" + e.getValue();
-                i++;
-            }
-            
-            boolean runScript= true;
-            
-            File existingImageFile = getKeyFile( key, ".png" );
-            if ( existingImageFile.exists() ) {
-                long ageMillis= t0 - existingImageFile.lastModified();
-                if ( ageMillis<60000 ) {
-                    runScript= false;
-                }
-            }
-            
-            if ( runScript ) {
-                existingImageFile = getKeyFile( key, ".png.t" );
-                if ( existingImageFile.exists() ) {
-                    long ageMillis= t0 - existingImageFile.lastModified();
-                    if ( ageMillis<60000 ) {
-                        runScript= false;
-                    }
-                }
-            }
-            
-            if ( runScript ) {
-                // create empty new files for placeholders.
-                File textKeyFile= getKeyFile( key, ".txt.t" );
-                if ( textKeyFile.exists() ) {
-                    if ( !textKeyFile.delete() ) {
-                        throw new IllegalArgumentException("unable to delete temporary key file.  Please refresh to try again.");
-                    }
-                }
-                if ( !textKeyFile.createNewFile() ) throw new IllegalArgumentException("unable to create file: "+textKeyFile);
-                File imageKeyFile =  getKeyFile( key, ".png.t" );
-                if ( imageKeyFile.exists() ) {
-                    if ( !imageKeyFile.delete() ) {
-                        throw new IllegalArgumentException("unable to delete temporary image file.  Please refresh to try again.");
-                    }
-                }
-                if ( !imageKeyFile.createNewFile() ) throw new IllegalArgumentException("unable to create file: "+imageKeyFile);
-        
-                startScript( request, key, scriptURI, script, name, ss, pwd );
-            }
-            
+
         }
         
         logger.log( Level.INFO, "exit ScriptGUIServlet: {0} {1} {2}",
@@ -331,7 +369,12 @@ public class ScriptGUIServlet extends HttpServlet {
             if ( ( System.currentTimeMillis()-t0 )> TIMEOUT_SCRIPT ) {
                 throw new IOException( String.format( "timeout, process takes longer than %d seconds", TIMEOUT_SCRIPT/1000 ) );
             }
-            Thread.yield();
+            try {
+                Thread.sleep(100);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                throw new IOException(ex);
+            }
         }
         
         // To support load balancing, insert the actual host that resolved the request
@@ -363,7 +406,12 @@ public class ScriptGUIServlet extends HttpServlet {
             if ( ( System.currentTimeMillis()-t0 )> TIMEOUT_SCRIPT ) {
                 throw new IOException( String.format( "timeout, process takes longer than %d seconds", TIMEOUT_SCRIPT/1000 ) );
             }
-            Thread.yield();
+            try {
+                Thread.sleep(100);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                throw new IOException(ex);
+            }
         }
         
         response.setHeader( "X-Served-By", java.net.InetAddress.getLocalHost().getCanonicalHostName() );
@@ -389,7 +437,7 @@ public class ScriptGUIServlet extends HttpServlet {
      * @param pwd
      * @throws IOException 
      */
-    private void runScript( Application dom, InputStream in, OutputStream out, String name, String[] argv, String pwd ) 
+    private void runScript( Application dom, InputStream in, OutputStream out, String name, String[] argv, String pwd, NullProgressMonitor monitor ) 
             throws IOException {
         if ( argv==null ) argv= new String[] {};
         
@@ -400,10 +448,10 @@ public class ScriptGUIServlet extends HttpServlet {
         PySystemState.initialize( PySystemState.getBaseProperties(), null, pyInitArgv ); 
                 // legacy support sys.argv. now we use getParam
         
-        PythonInterpreter interp = JythonUtil.createInterpreter(true, false, dom, new NullProgressMonitor() );
+        PythonInterpreter interp = JythonUtil.createInterpreter(true, false, dom, monitor );
         if ( pwd!=null ) {
             pwd= URISplit.format( URISplit.parse(pwd) ); // sanity check against injections
-            interp.exec("PWD='"+pwd+"'");// JythonRefactory okay
+            interp.set("PWD", pwd);// JythonRefactory okay
         }
 
         interp.exec("import autoplot2025 as autoplot");// JythonRefactory okay
@@ -422,7 +470,8 @@ public class ScriptGUIServlet extends HttpServlet {
 //                            sval= pwd + sval;
 //                        }
 //                    }
-                    interp.exec("autoplot.params['" + snam + "']='" + sval+"'");// JythonRefactory okay
+                    interp.set("_webParamValue", sval);
+                    interp.exec("autoplot.params['" + snam + "']=_webParamValue");// JythonRefactory okay
                 } else {
                     if ( snam.startsWith("-") ) {
                         System.err.println("\n!!! Script arguments should not start with -, they should be name=value");
@@ -430,7 +479,8 @@ public class ScriptGUIServlet extends HttpServlet {
                     System.err.println("bad parameter: "+ snam);
                 }
             } else {
-                interp.exec("autoplot.params['arg_" + iargv + "']='" + s +"'" );// JythonRefactory okay
+                interp.set("_webParamValue", s);
+                interp.exec("autoplot.params['arg_" + iargv + "']=_webParamValue");// JythonRefactory okay
                 iargv++;
             }
         }
@@ -446,7 +496,7 @@ public class ScriptGUIServlet extends HttpServlet {
     private File getKeyFile( String key, String ext ) {
         File keyhome=  new File( ServletUtil.getServletHome().getAbsolutePath(), "key" );
         if ( !keyhome.exists() ) {
-            if ( !keyhome.mkdirs() ) {
+            if ( !keyhome.mkdirs() && !keyhome.isDirectory() ) {
                 throw new IllegalArgumentException("Unable to make key file folder");
             }
         }
@@ -521,7 +571,7 @@ public class ScriptGUIServlet extends HttpServlet {
                         baos,
                         name,
                         aaparams,
-                        pwd );
+                        pwd, new NullProgressMonitor() );
             } catch ( Exception ex ) {
                 try ( PrintWriter write= new PrintWriter( new FileWriter( consoleKeyFile, true ) ) ) {
                     ex.printStackTrace(write);
@@ -562,7 +612,7 @@ public class ScriptGUIServlet extends HttpServlet {
         
     }
     
-    private synchronized void startScript( HttpServletRequest request, String key, String scriptURI, String script, String name, String[] aaparams, String pwd) throws IOException {
+    private void startScript( String key, String scriptURI, String script, String name, String[] aaparams, String pwd, String client, String agent, ScriptJobManager.Job job) throws IOException {
         
         File scriptLogArea= new File( ServletUtil.getServletHome(), "log" );
         if ( !scriptLogArea.exists() ) {
@@ -638,7 +688,7 @@ public class ScriptGUIServlet extends HttpServlet {
                 baos,
                 name,
                 aaparams,
-                pwd );
+                pwd, job.monitor );
             success= true;
         } catch ( Exception ex ) {
             try ( PrintWriter write= new PrintWriter( new FileWriter( consoleKeyFile, true ) ) ) {
@@ -647,8 +697,9 @@ public class ScriptGUIServlet extends HttpServlet {
         }
 
         if ( success ) {
+            job.status("running", "Rendering plot");
             File imageKeyFile =  getKeyFile( key, ".png.t" );
-            try ( FileOutputStream out= new FileOutputStream( imageKeyFile, true ) ) {
+            try ( FileOutputStream out= new FileOutputStream( imageKeyFile, false ) ) {
                 Map<String,Object> params= new LinkedHashMap<>();
                 for ( int i=0; i<aaparams.length; i++ ) {
                     String p= aaparams[i];
@@ -667,24 +718,9 @@ public class ScriptGUIServlet extends HttpServlet {
             }
             
         } else {
-            // clean up after ourselves...
-            File imageKeyFile =  getKeyFile( key, ".png.t" );
-            BufferedImage im= new BufferedImage( 400, 400, BufferedImage.TYPE_INT_ARGB );
-            Graphics2D g= (Graphics2D) im.getGraphics();
-            g.setColor( Color.LIGHT_GRAY );
-            g.fillRoundRect( 50,50,300,300,16,16 );
-            g.dispose();
-            ImageIO.write( im, "png", getKeyFile( key, ".png" ) );
-            boolean throwException=false;
-            if ( ! imageKeyFile.delete() ) {
-                throwException= true;
-            } 
-            if ( !consoleKeyFile.renameTo( getKeyFile( key, ".txt" ) ) ) {
-                throw new IllegalArgumentException("unable to rename file (.txt)");
-            }
-            if ( throwException ) {
-                throw new IOException("unable to delete png or console output, someone will have to deal with this...");
-            }
+            Files.deleteIfExists(getKeyFile(key, ".png.t").toPath());
+            Files.move(consoleKeyFile.toPath(), getKeyFile(key, ".txt").toPath(), StandardCopyOption.REPLACE_EXISTING);
+            throw new IOException("Script failed; see console output");
         }
         
         long elapsedTime= System.currentTimeMillis()-t0;
@@ -692,8 +728,8 @@ public class ScriptGUIServlet extends HttpServlet {
         try ( PrintStream outs= new PrintStream( new FileOutputStream( keyLogFile ) ) ) {
             outs.println( "ExecutionTimeMs: "+ elapsedTime );
             outs.println( "Script: "+ scriptURI + "?"+ String.join("&", aaparams) );
-            outs.println( "ClientId: "+ SecurityUtil.clientId(request) );
-            outs.println( "UserAgent: " + request.getHeader("User-Agent") );
+            outs.println( "ClientId: "+ client );
+            outs.println( "UserAgent: " + agent );
         }
         
         timelogger.log(Level.FINE, "end runScript {0} ({1}ms)", new Object[]{name, elapsedTime });
@@ -796,8 +832,9 @@ public class ScriptGUIServlet extends HttpServlet {
             out.println("<!DOCTYPE html>");
             out.println("<html>");
             out.println("<head>");
+            out.println("<meta name='viewport' content='width=device-width, initial-scale=1'>");
             out.println("<title>"+name+"</title>");
-            out.println("<script src=\"ScriptGUIServlet.js\"></script>");
+            out.println("<script src=\"ScriptGUIServlet.js\"></script><script defer src=\"ScriptParameterEditor.js\"></script><link rel=\"stylesheet\" href=\"ScriptGUIServlet.css\">");
             out.println("</head>");
             out.println("<body>");
             if ( sd.getTitle().length()>0 ) {
@@ -814,71 +851,8 @@ public class ScriptGUIServlet extends HttpServlet {
             out.println("<table><tr>");
             out.println("<td valign='top'>");
             out.println("<form action='ScriptGUIServlet'>");
-            for ( Param p: sd.getParams() ) {
-                p.doc= p.doc.trim();
-                Object currentValue= p.value == null ? p.deft : p.value;
-                String andDoc= p.doc.length()>0 ? ( ", <em>"+ p.doc +"</em>" ) : "";
-                boolean isCheckBox= isBoolean(p);
-                if ( !isCheckBox ) {
-                    out.println(""+p.name + andDoc +"<br>");
-                } else {
-                    out.println("<label>");
-                }
-                if ( p.enums!=null ) {
-                    if ( isCheckBox ) {
-                        if ( "T".equals(currentValue) ) {
-                            out.println("<input type='checkbox' name='"+p.name+"' checked>"+p.name + andDoc );
-                        } else if ( currentValue.equals(1) ) {
-                            out.println("<input type='checkbox' name='"+p.name+"' checked>"+p.name + andDoc );
-                        } else if ( "on".equals(currentValue) ) {
-                            out.println("<input type='checkbox' name='"+p.name+"' checked>"+p.name + andDoc );
-                            sparams= sparams.replace(p.name+"=on", p.name+"=T");
-                        } else {
-                            out.println("<input type='checkbox' name='"+p.name+"'>"+p.name + andDoc );
-                        }
-                    } else {
-                        out.println("<select name='"+p.name+"'>");
-                        for ( Object s: p.enums ) {
-                            if ( s.equals(currentValue) ) {
-                                out.println("<option value='"+s+"' selected>"+s+"</input>");
-                            } else {
-                                out.println("<option value='"+s+"'>"+s+"</input>");
-                            }
-                        }
-                        out.println("</select>");
-                    }
-                } else if ( (p.type=='F') || (p.type=='A') ) {
-                    Object s= (p.value!=null) ? p.value : p.deft;
-                    if ( p.examples!=null && p.examples.size()>0 ) {
-                        out.println("<input name='"+p.name+"' value='"+s+"' list='examples"+p.name+"'></input>");
-                        out.println("<datalist id='examples"+p.name+"'>");
-                        for ( Object ex: p.examples ) {
-                            out.println("<option value='"+ex+"'>"+ex+"</option>");
-                        }
-                        out.println("</datalist>");
-                    } else {
-                        out.println("<input name='"+p.name+"' value='"+s+"'></input>");
-                    }
-                } else if ( p.type=='T' ) {
-                    //TODO: nice timerange GUI
-                    Object s= (p.value!=null) ? p.value : p.deft;
-                    out.println("<script language='javascript' src='sprintf.js'></script>");
-                    out.println("<script language='javascript' src='TimeUtil.js'></script>");
-                    out.println("<script language='javascript' src='util.js'></script>");
-                    out.println("<input name='"+p.name+"' value='"+s+"' size='34'></input>");
-                    out.println("<button title='update' onclick='updateInterval("+p.name+")' hidden=1> UP</button><br>");
-                    out.println("<button title='Previous interval' onclick='previousInterval("+p.name+")'>&lt;&lt; PREV</button>");
-                    out.println("<button title='Next interval' onclick='nextInterval("+p.name+")'>NEXT &gt;&gt;</button>");
-                    //out.println("<script language='javascript'>addScanButtons(dom.getElementById('"+p.name+"'),null,null)</script>");
-                } else {
-                    //TODO: GUIs for URIs and other parameters.
-                    Object s= (p.value!=null) ? p.value : p.deft;
-                    out.println("<input name='"+p.name+"' value='"+s+"'></input>");
-                }
-                if ( isCheckBox ) {
-                    out.println("</label>");
-                }
-                out.println("<br><br>");
+            for (Param p : sd.getParams()) {
+                ScriptParameterEditor.write(out, p, isBoolean(p));
             }
             if ( sd.getParams().isEmpty() ) {
                 out.println("script has no parameters.");
@@ -886,7 +860,7 @@ public class ScriptGUIServlet extends HttpServlet {
             }
             
             out.println("<input type='hidden' name='script' value='"+scriptURI+"'>\n");
-            out.println("<input type='submit' value='Submit'>\n");
+            out.println("<input type='submit' value='Run script'> <button name='recalculate' value='1'>Recalculate</button>\n");
             out.println("<hr>\n");
             out.println("<input type='submit' value='Print SVG' name='printsvg' value='svg'>\n");
             out.println("<input type='submit' value='Print PDF' name='printpdf' value='pdf'>\n");
@@ -894,18 +868,18 @@ public class ScriptGUIServlet extends HttpServlet {
             out.println( "</td>\n");
             out.println( "<td valign='top'>\n");
             out.println( "<div border=1></div>\n");
-            out.println("<img id='outputImage' src='ScriptGUIServlet?img=1&key="+key+sparams+"' alt='image' width='800' height='500'>\n" );
+            out.println("<div id='jobStatus'>Waiting for script…</div><progress id='jobProgress'></progress><div id='plotFrame'><img id='outputImage' data-src='ScriptGUIServlet?img=1&key="+key+sparams+"' alt='image' width='800' height='500'><canvas id='scriptOverlay'></canvas><div id='scriptReadout' hidden></div></div>\n" );
             out.println( "</td>\n");
             out.println( "</tr>\n");
             out.println( "</table>\n");
             out.println("<br>\n");
-            out.println("Console Output:<br>\n");
-            out.println("<iframe id='stdoutp' src='ScriptGUIServlet?text=1&key="+key+sparams+"' width='800'></iframe>\n" );
+            out.println("Console Output:<br><pre id='liveConsole'></pre>\n");
+            out.println("<iframe hidden sandbox id='stdoutp' data-src='ScriptGUIServlet?text=1&key="+key+sparams+"' width='800'></iframe>\n" );
             out.println( "<hr>\n" );
             out.println("Running script <a href="+scriptURI+">"+scriptURI+"</a>");
             out.println("Pick <a href='ScriptGUIServletPick'>another</a>...\n");
             out.println("<br><small>key="+key+" "+uri+"</small> ");
-            out.println("<script>clearImageSizeWhenLoaded(document.getElementById('outputImage'));</script>");
+            out.println("<script>startScriptPage();</script>");
             out.println("</body>");
             out.close();
         }

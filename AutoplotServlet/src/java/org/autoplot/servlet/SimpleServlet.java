@@ -267,6 +267,8 @@ public class SimpleServlet extends HttpServlet {
         if ( debug==null ) debug= "false";
         //debug= "TRUE";
 
+        webStage(request, "-- new request " + uniq + " --");
+
         logit("-- new request " + uniq + " --", t0, uniq, debug);
         try {
 
@@ -436,7 +438,10 @@ public class SimpleServlet extends HttpServlet {
                 response.setContentType(format);
             }
 
+
             logit("surl: "+suri,t0, uniq, debug );
+            
+            webStage(request, "get parameters");
             
             logit("get parameters", t0, uniq, debug);
 
@@ -444,6 +449,8 @@ public class SimpleServlet extends HttpServlet {
 
             ApplicationModel appmodel = new ApplicationModel();
             appmodel.addDasPeersToAppAndWait();
+
+            webStage(request, "create application model");
 
             logit("create application model", t0, uniq, debug);
 
@@ -489,6 +496,8 @@ public class SimpleServlet extends HttpServlet {
                 c.prepareForOutput(width, height); // KLUDGE, resize all components for TimeSeriesBrowse
             }
 
+            webStage(request, "set canvas parameters");
+
             logit("set canvas parameters", t0, uniq, debug);
 
             if (vap != null) {
@@ -526,6 +535,7 @@ public class SimpleServlet extends HttpServlet {
                     }                   
                     appmodel.doOpenVap(openable, params);
                 }
+                webStage(request, "opened vap");
                 logit("opened vap", t0, uniq, debug);
                 width = appmodel.getDom().getCanvases(0).getWidth();
                 height = appmodel.getDom().getCanvases(0).getHeight();
@@ -588,6 +598,7 @@ public class SimpleServlet extends HttpServlet {
                         if (tsb != null) {
                             tsb.setURI(suri);
                             tsb.setTimeRange(timeRange);
+                            webStage(request, "timeSeriesBrowse got data source");
                             logit("timeSeriesBrowse got data source", t0, uniq, debug);
                             suri= tsb.getURI();
                         }
@@ -610,6 +621,7 @@ public class SimpleServlet extends HttpServlet {
                 } catch (Exception ex) {
                     throw ex;
                 }
+                webStage(request, "got data source");
                 logit("got data source", t0, uniq, debug);
 
                 DatumRange timeRange = null;
@@ -618,12 +630,14 @@ public class SimpleServlet extends HttpServlet {
                     TimeSeriesBrowse tsb = dsource.getCapability(TimeSeriesBrowse.class);
                     if (tsb != null) {
                         tsb.setTimeRange(timeRange);
+                        webStage(request, "timeSeriesBrowse got data source");
                         logit("timeSeriesBrowse got data source", t0, uniq, debug);
                     }
                 }
 
                 if (!process.equals("")) {
-                    QDataSet r = dsource.getDataSet(new NullProgressMonitor());
+                    QDataSet r = dsource.getDataSet(webMonitor(request));
+                    webStage(request, "done with read");
                     logit("done with read", t0, uniq, debug);
                     
                     String datatitle= (String) r.property(QDataSet.TITLE);
@@ -648,9 +662,11 @@ public class SimpleServlet extends HttpServlet {
                     if ( title.equals("") ) {
                         title = datatitle;
                     } 
+                    webStage(request, "done with process"); 
                     logit("done with process", t0, uniq, debug);
                 } else {
                     appmodel.setDataSource(dsource);
+                    webStage(request, "done with setDataSource");
                     logit("done with setDataSource", t0, uniq, debug);
                 }
 
@@ -659,6 +675,7 @@ public class SimpleServlet extends HttpServlet {
                     if (UnitsUtil.isTimeLocation(dom.getTimeRange().getUnits())) {
                         dom.setTimeRange(timeRange);
                     }
+                    webStage(request, "done with setTimeRange");
                     logit("done with setTimeRange", t0, uniq, debug);
                 }
 
@@ -794,6 +811,8 @@ public class SimpleServlet extends HttpServlet {
                 dom.getOptions().setDrawGrid( setGrid );
             }
 
+            webStage(request, "done with setStyle");
+
             logit("done with setStyle", t0, uniq, debug);
             
             if ( !stamp.equals("false") ) { // force a change in the output, useful for testing.
@@ -864,26 +883,33 @@ public class SimpleServlet extends HttpServlet {
                             }
                         }   
                         if ( !"false".equals(debug) ) {
+                            webStage(request, "debug means vap file written to /tmp/apserver.vap");
                             logit("debug means vap file written to /tmp/apserver.vap", t0, uniq, debug);
                             StatePersistence.saveState( new File( "/tmp/apserver.vap" ), dom );
                         }
                         break;
                         
                     case "application/pdf":  
+                        webStage(request, "do prepareForOutput");  
                         logit("do prepareForOutput", t0, uniq, debug);
                         appmodel.getCanvas().prepareForOutput(width, height);
+                        webStage(request, "done with prepareForOutput");
                         logit("done with prepareForOutput", t0, uniq, debug);
                         GraphicsOutput go = new org.das2.util.awt.PdfGraphicsOutput();
                         appmodel.getCanvas().writeToGraphicsOutput(out, go);
+                        webStage(request, "done with write to output");
                         logit("done with write to output", t0, uniq, debug);
                         break;
                         
                     case "image/svg+xml":
+                        webStage(request, "do prepareForOutput...");
                         logit("do prepareForOutput...", t0, uniq, debug);
                         appmodel.getCanvas().prepareForOutput(width, height);
+                        webStage(request, "done with prepareForOutput");
                         logit("done with prepareForOutput", t0, uniq, debug);
                         GraphicsOutput gos = new org.das2.util.awt.SvgGraphicsOutput();
                         appmodel.getCanvas().writeToGraphicsOutput(out, gos);
+                        webStage(request, "done with write to output");
                         logit("done with write to output", t0, uniq, debug);
                         break;
                         
@@ -910,6 +936,7 @@ public class SimpleServlet extends HttpServlet {
                     }
                 }
             }
+            webStage(request, "done with request");
             logit("done with request", t0, uniq, debug);
 
         } catch (Exception e) {
@@ -963,6 +990,40 @@ public class SimpleServlet extends HttpServlet {
     public String getServletInfo() {
         return "Autoplot Simple Servlet";
     }// </editor-fold>
+
+    /** Publish real monitor callbacks through the existing polling endpoint. */
+    private NullProgressMonitor webMonitor(final HttpServletRequest request) {
+        return new NullProgressMonitor() {
+            private long size = -1, progress = 0;
+            private String message = "Loading data";
+            private void publish() {
+                webStage(request, "MON|" + size + "|" + progress + "|" + message);
+            }
+            @Override public synchronized void setTaskSize(long value) {
+                super.setTaskSize(value); size = value; publish();
+            }
+            @Override public synchronized void setTaskProgress(long value) {
+                super.setTaskProgress(value); progress = value; publish();
+            }
+            @Override public synchronized void setProgressMessage(String value) {
+                super.setProgressMessage(value); message = value; publish();
+            }
+        };
+    }
+
+    /** Optional stage reporting for the interactive page; no new data access. */
+    private void webStage(HttpServletRequest request, String stage) {
+        String token = request.getParameter("webProgress");
+        if (token == null || !token.matches("[a-zA-Z0-9-]{1,64}")) return;
+        javax.servlet.http.HttpSession session = request.getSession(false);
+        if (session != null) {
+            try {
+                session.setAttribute("autoplot.web.stage", token + "|" + stage);
+            } catch (IllegalStateException expired) {
+                // The browser session may have expired while rendering.
+            }
+        }
+    }
 
     private void logit(String string, long t0, long id, String debug) {
         boolean flushHandlers= true;
