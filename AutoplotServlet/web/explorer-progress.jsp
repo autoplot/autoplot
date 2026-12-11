@@ -1,0 +1,1 @@
+<%@page contentType="text/plain; charset=UTF-8" pageEncoding="UTF-8"%><% response.setHeader("Cache-Control", "no-store"); Object stage = session.getAttribute("autoplot.web.stage"); if (stage != null) out.print(stage); %>
