@@ -72,12 +72,15 @@ final class ScriptParameterEditor {
                 out.println("<button type='button' data-action='next' title='Next interval'>⏩</button></span>");
             }
         }
-        // Keep the reset control compact, regardless of the default's length.
+        // Preserve the desktop convention for short defaults.
+        boolean compact = timeRange || String.valueOf(p.deft).length() > 12;
         String resetDescription = "Restore default: " + defaultValue;
-        out.println("<button type='button' class='param-reset' data-action='reset'"
+        out.println("<button type='button' class='param-reset"
+                + (compact ? " param-reset-icon" : "") + "' data-action='reset'"
                 + " title='" + resetDescription + "'"
                 + " aria-label='" + resetDescription + "'>"
-                + "<span aria-hidden='true'>&#8634;</span></button></div>");
+                + (compact ? "<span aria-hidden='true'>&#8634;</span>" : defaultValue)
+                + "</button></div>");
         if (timeRange) {
             out.println("<input type='date' class='range-calendar' hidden>");
         }

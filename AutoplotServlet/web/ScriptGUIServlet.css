@@ -167,8 +167,8 @@ td:first-child {
     }
 }
 
-/* A default value may be a long URI or time range; never size the button by it. */
-.param-controls .param-reset {
+/* Long defaults and time ranges use an icon; short defaults retain their text. */
+.param-controls .param-reset-icon {
     flex: 0 0 34px;
     width: 34px;
     height: 34px;
@@ -179,7 +179,7 @@ td:first-child {
 }
 
 @media (max-width: 760px) {
-    .param-controls .param-reset {
+    .param-controls .param-reset-icon {
         flex-basis: 44px;
         width: 44px;
         height: 44px;

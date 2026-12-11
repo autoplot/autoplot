@@ -743,64 +743,54 @@ public class ScriptGUIServlet extends HttpServlet {
         return false;
     }
 
-    /**
-     * go through and convert "on" to "1", etc.  Note doubles will still be Strings, URIs will still be Strings, etc.
-     * ssparams will be modified and a copy is returned.
-     * @param sd0
-     * @param ssparams
-     * @return the map is returned as a string-object version for convenience.
-     */
-    private static Map<String,Object> interpretAsParams( org.autoplot.jythonsupport.JythonUtil.ScriptDescriptor sd0, 
-            Map<String,String> ssparams ) {
-        Map<String,Object> result= new LinkedHashMap<>();
-        // go through and convert "on" to 1, etc.
-        for ( Param p: sd0.getParams() ) {
-            String svalue= ssparams.get(p.name);
-            if ( isBoolean(p) ) {
-                if ( svalue!=null ) {
-                    if ( svalue.equals("on") ) {
-                        if ( p.type=='F' ) {
-                            result.put( p.name, "1" );
-                            ssparams.put( p.name, "1" );
-                        } else {
-                            result.put( p.name, "T" );
-                            ssparams.put( p.name, "T" );
-                        }
-                    } else {
-                        if ( p.type=='F' ) {
-                            result.put( p.name, "0" );
-                            ssparams.put( p.name, "0" );
-                        } else {
-                            result.put( p.name, "F" );
-                            ssparams.put( p.name, "F" );
-                        }
-                    }
-                } 
-            } else {
-                result.put( p.name, svalue );
+    /** Normalize legacy checkbox URLs without changing explicit values. */
+    static String normalizeCheckboxValue(Param parameter, String value) {
+        if (value == null || !isBoolean(parameter)) {
+            return value;
+        }
+        if ("on".equals(value)) {
+            return parameter.type == 'F' ? "1" : "T";
+        }
+        if ("off".equals(value)) {
+            return parameter.type == 'F' ? "0" : "F";
+        }
+        return value;
+    }
+
+    /** Prepare the parameter values used to describe the script. */
+    private static Map<String, Object> interpretAsParams(
+            org.autoplot.jythonsupport.JythonUtil.ScriptDescriptor descriptor,
+            Map<String, String> parameters) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        for (Param parameter : descriptor.getParams()) {
+            String value = normalizeCheckboxValue(parameter, parameters.get(parameter.name));
+            if (value != null) {
+                parameters.put(parameter.name, value);
+                result.put(parameter.name, value);
             }
         }
         return result;
     }
-    
-    /**
-     * go through and convert "on" to "1", etc.  Note doubles will still be Strings, URIs will still be Strings, etc.
-     * ssparams will be modified and a copy is returned.
-     * @param sd0
-     * @param ssparams
-     * @return the map is returned as a string-object version for convenience.
-     */
-    private static String[] interpretAsParams( org.autoplot.jythonsupport.JythonUtil.ScriptDescriptor sd0, 
-            String[] ssparams ) {
-        for ( int i=0; i<ssparams.length; i++ ) {
-            if ( ssparams[i].endsWith("=on") ) {
-                ssparams[i]= ssparams[i].substring(0,ssparams[i].length()-3) + "=1";
-            } else if (ssparams[i].endsWith("=off") ) {
-                ssparams[i]= ssparams[i].substring(0,ssparams[i].length()-3) + "=0";
+
+    /** Apply the same normalization before executing the script. */
+    private static String[] interpretAsParams(
+            org.autoplot.jythonsupport.JythonUtil.ScriptDescriptor descriptor,
+            String[] arguments) {
+        for (int i = 0; i < arguments.length; i++) {
+            int equals = arguments[i].indexOf('=');
+            if (equals < 0) {
+                continue;
+            }
+            String name = arguments[i].substring(0, equals);
+            String value = arguments[i].substring(equals + 1);
+            for (Param parameter : descriptor.getParams()) {
+                if (parameter.name.equals(name)) {
+                    arguments[i] = name + "=" + normalizeCheckboxValue(parameter, value);
+                    break;
+                }
             }
         }
-        //TODO: much
-        return ssparams;
+        return arguments;
     }
 
     private void writeParametersForm( String key, HttpServletResponse response, 
