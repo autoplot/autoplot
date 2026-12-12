@@ -96,7 +96,7 @@ async function startScriptPage() {
                 return;
             }
         }
-        setTimeout(poll, 500);
+        setTimeout(poll, 1500 + Math.random() * 500);
     }
     poll();
 }

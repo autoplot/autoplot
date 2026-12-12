@@ -121,7 +121,7 @@ public class ScriptGUIServlet extends HttpServlet {
             File hf= Paths.get( home, "log", "tomcat" ).toFile();
             if ( !hf.exists() ) {
                 if ( !hf.mkdirs() ) {
-                    throw new RuntimeException("Unable to make log directory: "+hf);
+                    throw new IOException("Unable to make log directory: "+hf);
                 }
             }
             final Handler h= new FileHandler( "%h/log/tomcat/scriptGuiTiming.%g.log" ) {
@@ -145,15 +145,66 @@ public class ScriptGUIServlet extends HttpServlet {
         }
         
     }
-    File logfile= new File( "/home/jbf/log/ScriptGUIServlet.log" );
+    private volatile ServerReadiness readiness;
 
     @Override
     public void init(ServletConfig config) throws ServletException {
         System.setProperty("java.awt.headless", "true");
-        super.init(config); 
+        super.init(config);
+        readiness = checkReadiness(); 
     }
     
     
+    /** Keep detailed paths and errors in administrator-accessible server files. */
+    private ServerReadiness checkReadiness() {
+        ServerReadiness r = new ServerReadiness();
+        r.note("Java: " + System.getProperty("java.version"));
+        r.note("User home: " + System.getProperty("user.home"));
+        r.note("Maximum heap bytes: " + Runtime.getRuntime().maxMemory());
+        r.check("Autoplot directories", () -> {
+            File home = ServletUtil.getServletHome();
+            r.directory(home.toPath());
+            r.directory(new File(home, "key").toPath());
+            r.directory(new File(home, "log").toPath());
+        });
+        r.check("Temporary directory", () -> r.directory(Paths.get(System.getProperty("java.io.tmpdir"))));
+        r.check("Timing log directory", () -> r.directory(Paths.get(System.getProperty("user.home"), "log", "tomcat")));
+        r.check("Headless graphics and PNG encoder", () -> {
+            if (!java.awt.GraphicsEnvironment.isHeadless()) throw new IOException("JVM is not headless");
+            BufferedImage image = new BufferedImage(32, 32, BufferedImage.TYPE_INT_RGB);
+            Graphics2D g = image.createGraphics();
+            try { g.drawString("Autoplot", 1, 16); } finally { g.dispose(); }
+            new DasPNGEncoder().write(image, new java.io.ByteArrayOutputStream());
+        });
+        for (String name : new String[]{"org.autoplot.ApplicationModel", "org.python.util.PythonInterpreter", "org.autoplot.jythonsupport.JythonUtil"}) {
+            r.check("Class " + name, () -> Class.forName(name, false, getClass().getClassLoader()));
+        }
+        for (String name : new String[]{"ScriptGUIServlet.js", "ScriptParameterEditor.js", "ScriptGUIServlet.css"}) {
+            r.check("Web resource " + name, () -> {
+                try (InputStream in = getServletContext().getResourceAsStream("/" + name)) {
+                    if (in == null || in.read() == -1) throw new IOException("Missing or empty resource");
+                }
+            });
+        }
+        r.note(jobs.diagnostics(false));
+        // Fall back to the JVM temporary directory if the normal log area is broken.
+        boolean saved = false;
+        for (int i = 0; i < 2 && !saved; i++) {
+            try {
+                java.nio.file.Path dir = i == 0 ? new File(ServletUtil.getServletHome(), "log").toPath()
+                        : Paths.get(System.getProperty("java.io.tmpdir"));
+                java.nio.file.Path file = Files.createTempFile(dir, "autoplot-readiness-", ".txt");
+                Files.write(file, r.details().getBytes(StandardCharsets.UTF_8));
+                logger.info("Readiness report " + r.id + ": " + file.toAbsolutePath());
+                saved = true;
+            } catch (Exception | LinkageError ex) {
+                logger.log(Level.WARNING, "Cannot save readiness report " + r.id, ex);
+            }
+        }
+        logger.log(r.ready() ? Level.INFO : Level.SEVERE, r.details());
+        return r;
+    }
+
     /**
      * write out the current canvas to stdout.  This is introduced to support servers.
      * TODO: this has issues with the size.  See writeToPng(filename).
@@ -203,6 +254,23 @@ public class ScriptGUIServlet extends HttpServlet {
     protected void processRequest(HttpServletRequest request, HttpServletResponse response)
             throws ServletException, IOException {
  
+        if (request.getParameter("diagnostics") != null) {
+            response.setHeader("Cache-Control", "no-store");
+            response.setContentType("text/plain;charset=UTF-8");
+            // Detailed information is written to the server log only.
+            response.getWriter().print(readiness.summary());
+            response.getWriter().print(jobs.diagnostics(false));
+            return;
+        }
+        if (!readiness.ready()) {
+            response.setStatus(503);
+            response.setHeader("Cache-Control", "no-store");
+            response.setContentType("text/plain;charset=UTF-8");
+            response.getWriter().println("Autoplot server is not ready. Contact the server administrator.");
+            response.getWriter().print(readiness.summary());
+            response.getWriter().println("Search the Tomcat log for the report ID to locate the detailed report.");
+            return;
+        }
         if (request.getParameter("rangeAction") != null) {
             ScriptParameterEditor.navigate(request, response);
             return;
@@ -292,7 +360,20 @@ public class ScriptGUIServlet extends HttpServlet {
         
         if ( request.getParameter("img")!=null ) {
             
-            jobs.await(key, TIMEOUT_SCRIPT);
+            ScriptJobManager.Job imageJob = jobs.get(key);
+            if (imageJob != null && !imageJob.done.isDone()) {
+                response.setHeader("Retry-After", "2");
+                response.sendError(503, "Plot not ready");
+                return;
+            }
+            if (imageJob != null && imageJob.done.isCompletedExceptionally()) {
+                response.sendError(500, "Script failed");
+                return;
+            }
+            if (!getKeyFile(key, ".png").isFile()) {
+                response.sendError(404, "Plot not found");
+                return;
+            }
             response.setContentType("image/png");
             writeOutputImage( key, response );
 
@@ -363,19 +444,6 @@ public class ScriptGUIServlet extends HttpServlet {
     private void writeOutputImage( String key, HttpServletResponse response ) throws IOException, UnknownHostException {
         
         File keyFile= getKeyFile( key,".png" );
-        
-        long t0= System.currentTimeMillis();
-        while ( !keyFile.exists() ) {
-            if ( ( System.currentTimeMillis()-t0 )> TIMEOUT_SCRIPT ) {
-                throw new IOException( String.format( "timeout, process takes longer than %d seconds", TIMEOUT_SCRIPT/1000 ) );
-            }
-            try {
-                Thread.sleep(100);
-            } catch (InterruptedException ex) {
-                Thread.currentThread().interrupt();
-                throw new IOException(ex);
-            }
-        }
         
         // To support load balancing, insert the actual host that resolved the request
         response.setHeader( "X-Served-By", java.net.InetAddress.getLocalHost().getCanonicalHostName() );
@@ -679,6 +747,7 @@ public class ScriptGUIServlet extends HttpServlet {
 
         BufferedImage baseImage = c.getImage(width,height);
         
+        job.phase = "executing";
         boolean success= false;
         
         try ( OutputStream baos= new FileOutputStream( consoleKeyFile, true ) ) {
@@ -697,6 +766,7 @@ public class ScriptGUIServlet extends HttpServlet {
         }
 
         if ( success ) {
+            job.phase = "rendering";
             job.status("running", "Rendering plot");
             File imageKeyFile =  getKeyFile( key, ".png.t" );
             try ( FileOutputStream out= new FileOutputStream( imageKeyFile, false ) ) {
@@ -817,26 +887,31 @@ public class ScriptGUIServlet extends HttpServlet {
         timelogger.log(Level.FINE, "end describeScript {0} ({1}ms)", new Object[]{name, System.currentTimeMillis()-t0});
         
         String uri= URISplit.format( "vap+jy", scriptURI, params );
+
+        // Prefer the title discovered with the current parameters, then the
+        // title discovered with defaults.  Keep the full URL in the footer.
+        String pageTitle = sd.getTitle();
+        if (pageTitle == null || pageTitle.trim().isEmpty()) {
+            pageTitle = sd0.getTitle();
+        }
+        if (pageTitle == null || pageTitle.trim().isEmpty()) {
+            pageTitle = name;
+        }
+        String escapedTitle = pageTitle.replace("&", "&amp;")
+                .replace("<", "&lt;").replace(">", "&gt;");
                 
         try (PrintWriter out = response.getWriter()) {
             out.println("<!DOCTYPE html>");
             out.println("<html>");
             out.println("<head>");
             out.println("<meta name='viewport' content='width=device-width, initial-scale=1'>");
-            out.println("<title>"+name+"</title>");
-            out.println("<script src=\"ScriptGUIServlet.js?v=20261212b\"></script><script defer src=\"ScriptParameterEditor.js?v=20261211b\"></script><link rel=\"stylesheet\" href=\"ScriptGUIServlet.css?v=20261212b\">");
+            out.println("<title>" + escapedTitle + "</title>");
+            out.println("<script src=\"ScriptGUIServlet.js?v=20261212c\"></script><script defer src=\"ScriptParameterEditor.js?v=20261211b\"></script><link rel=\"stylesheet\" href=\"ScriptGUIServlet.css?v=20261212b\">");
             out.println("</head>");
             out.println("<body>");
-            if ( sd.getTitle().length()>0 ) {
-                out.println("<h1>"+sd.getTitle()+"</h1>");
-                if ( sd.getDescription().length()>0 ) {
-                    out.println("<p>"+sd.getDescription() +"</p>");
-                }
-            } else {
-                out.println("<h1>"+pwd + name+"</h1>");
-                if ( sd.getDescription().length()>0 ) {
-                    out.println("<p>"+sd.getDescription() +"</p>");
-                }
+            out.println("<h1>" + escapedTitle + "</h1>");
+            if (sd.getDescription() != null && !sd.getDescription().isEmpty()) {
+                out.println("<p>" + sd.getDescription() + "</p>");
             }
             out.println("<table><tr>");
             out.println("<td valign='top'>");

@@ -11,6 +11,8 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
+import java.util.logging.Logger;
+import java.util.logging.Level;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
@@ -33,6 +35,11 @@ final class ScriptJobManager {
     /** State of one execution, shared by the worker and progress requests. */
     static final class Job {
         final String id;
+        final long created = System.currentTimeMillis();
+        volatile long updated = created;
+        volatile long started;
+        volatile long finished;
+        volatile String phase = "queued";
         final CompletableFuture<Void> done = new CompletableFuture<>();
         volatile String state = "queued";
         private long size = -1;
@@ -46,6 +53,7 @@ final class ScriptJobManager {
                 super.setTaskSize(n);
                 synchronized (Job.this) {
                     size = n;
+                    updated = System.currentTimeMillis();
                 }
             }
 
@@ -54,6 +62,7 @@ final class ScriptJobManager {
                 super.setTaskProgress(n);
                 synchronized (Job.this) {
                     progress = n;
+                    updated = System.currentTimeMillis();
                 }
             }
 
@@ -62,6 +71,7 @@ final class ScriptJobManager {
                 super.setProgressMessage(s);
                 synchronized (Job.this) {
                     message = s;
+                    updated = System.currentTimeMillis();
                 }
             }
         };
@@ -77,7 +87,41 @@ final class ScriptJobManager {
 
         synchronized void status(String state, String message) {
             this.state = state;
+            updated = System.currentTimeMillis();
             this.message = message;
+        }
+    }
+
+    private static final Logger LOG = Logger.getLogger(ScriptJobManager.class.getName());
+    private long hits, joined, submitted, completed, failed, rejected;
+    private volatile Thread worker;
+
+    synchronized String diagnostics(boolean detailed) {
+        StringBuilder b = new StringBuilder();
+        b.append("Worker active: ").append(executor.getActiveCount()).append('\n');
+        b.append("Queue: ").append(executor.getQueue().size()).append(" / 32\n");
+        b.append("Submitted: ").append(submitted).append("\nCompleted: ").append(completed)
+                .append("\nFailed: ").append(failed).append("\nRejected: ").append(rejected)
+                .append("\nCache hits: ").append(hits).append("\nJoined: ").append(joined).append('\n');
+        long now = System.currentTimeMillis();
+        for (Job j : byId.values()) {
+            if (!detailed && j.done.isDone()) continue;
+            b.append(detailed ? j.id : "Job").append(" ").append(j.state)
+                    .append(" phase=").append(j.phase).append(" ageMs=").append((j.finished == 0 ? now : j.finished)-j.created)
+                    .append(" lastUpdateMs=").append(now-j.updated).append('\n');
+        }
+        Thread t = worker;
+        if (detailed && t != null) {
+            b.append("Worker stack:\n");
+            for (StackTraceElement frame : t.getStackTrace()) b.append(frame).append('\n');
+        }
+        return b.toString();
+    }
+
+    private void trim() {
+        Iterator<Job> it = byId.values().iterator();
+        while (byId.size() > 256 && it.hasNext()) {
+            if (it.next().done.isDone()) it.remove();
         }
     }
 
@@ -96,6 +140,7 @@ final class ScriptJobManager {
             throws IOException {
         Job existing = active.get(product);
         if (existing != null) {
+            joined++;
             return existing;
         }
 
@@ -111,7 +156,11 @@ final class ScriptJobManager {
                         (System.currentTimeMillis() - pointer.lastModified()) / 60000);
                 cached.status("ready", "Cached product · " + ageMinutes + " min old");
                 cached.done.complete(null);
+                cached.phase = "cache";
+                cached.finished = System.currentTimeMillis();
+                hits++;
                 byId.put(id, cached);
+                trim();
                 return cached;
             }
         }
@@ -122,10 +171,14 @@ final class ScriptJobManager {
         try {
             executor.execute(() -> {
                 try {
+                    worker = Thread.currentThread();
+                    job.started = System.currentTimeMillis();
+                    job.phase = "initializing";
                     job.status("running", "Running script");
                     work.run(job);
 
                     // Publish the new cache pointer only after successful execution.
+                    job.phase = "publishing";
                     Path temp = Files.createTempFile(pointer.getParentFile().toPath(),
                             "product-", ".tmp");
                     try {
@@ -135,25 +188,28 @@ final class ScriptJobManager {
                     } finally {
                         Files.deleteIfExists(temp);
                     }
+                    job.phase = "complete";
                     job.status("ready", "Product ready");
+                    synchronized (ScriptJobManager.this) { completed++; }
                     job.done.complete(null);
-                } catch (Exception ex) {
-                    job.status("failed", ex.toString());
+                } catch (Throwable ex) {
+                    LOG.log(Level.SEVERE, "Script job failed: " + job.id + " phase=" + job.phase, ex);
+                    synchronized (ScriptJobManager.this) { failed++; }
+                    job.status("failed", "Execution failed; see console or server log. Job " + job.id);
                     job.done.completeExceptionally(ex);
+                    if (ex instanceof Error) throw (Error) ex;
                 } finally {
                     synchronized (ScriptJobManager.this) {
+                        job.finished = System.currentTimeMillis();
+                        worker = null;
                         active.remove(product);
-                        // Keep recent execution records for late progress requests.
-                        Iterator<Job> it = byId.values().iterator();
-                        while (byId.size() > 256 && it.hasNext()) {
-                            if (it.next().done.isDone()) {
-                                it.remove();
-                            }
-                        }
+                        trim();
                     }
                 }
             });
+            submitted++;
         } catch (RejectedExecutionException ex) {
+            rejected++;
             active.remove(product);
             byId.remove(job.id);
             throw new IOException("Script queue is full", ex);
