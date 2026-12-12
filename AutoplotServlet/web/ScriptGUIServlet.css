@@ -253,3 +253,34 @@ td:first-child {
 @media (prefers-reduced-motion: reduce) {
     .skeleton-plot { animation: none; }
 }
+
+.script-address { margin: 12px 0; max-width: 100%; }
+.script-address label { display: block; margin-bottom: 5px; }
+.script-address-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.script-address-row input { flex: 1 1 240px; min-width: 0; padding: 7px; }
+.script-address-row button { padding: 7px 12px; }
+
+/* Compact recent-script menu. */
+.script-address-row select { width: 34px; min-width: 34px; padding: 7px 2px; color: transparent; }
+.script-address-row select option { color: #222; background: white; }
+
+/* Previous result remains visible until the replacement has decoded. */
+#previousPlot { display: block; max-width: 100%; height: auto; }
+#plotFrame.has-previous-plot #plotPlaceholder {
+    position: absolute;
+    top: 8px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: max-content;
+    max-width: 95%;
+    padding: 10px 16px;
+    background: rgba(255,255,255,.94);
+    box-shadow: 0 2px 8px #0002;
+}
+.has-previous-plot .skeleton-title,
+.has-previous-plot .skeleton-plot,
+.has-previous-plot .skeleton-axis { display: none; }
+.has-previous-plot #placeholderMessage::after {
+    content: " — previous result shown";
+    font-weight: normal;
+}

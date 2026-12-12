@@ -906,7 +906,7 @@ public class ScriptGUIServlet extends HttpServlet {
             out.println("<head>");
             out.println("<meta name='viewport' content='width=device-width, initial-scale=1'>");
             out.println("<title>" + escapedTitle + "</title>");
-            out.println("<script src=\"ScriptGUIServlet.js?v=20261212c\"></script><script defer src=\"ScriptParameterEditor.js?v=20261211b\"></script><link rel=\"stylesheet\" href=\"ScriptGUIServlet.css?v=20261212b\">");
+            out.println("<script src=\"ScriptGUIServlet.js?v=20261212f\"></script><script defer src=\"ScriptParameterEditor.js?v=20261211b\"></script><link rel=\"stylesheet\" href=\"ScriptGUIServlet.css?v=20261212f\">");
             out.println("</head>");
             out.println("<body>");
             out.println("<h1>" + escapedTitle + "</h1>");
@@ -943,10 +943,15 @@ public class ScriptGUIServlet extends HttpServlet {
             out.println("Console Output:<br><pre id='liveConsole'></pre>\n");
             out.println("<iframe hidden sandbox id='stdoutp' data-src='ScriptGUIServlet?text=1&key="+key+sparams+"' width='800'></iframe>\n" );
             out.println( "<hr>\n" );
-            out.println("Running script <a href="+scriptURI+">"+scriptURI+"</a>");
+            String address = scriptURI.replace("&", "&amp;").replace("<", "&lt;")
+                    .replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;");
+            out.println("<form id='scriptAddressForm' class='script-address' action='ScriptGUIServlet' method='get'>");
+            out.println("<label for='scriptAddress'>Script address</label>");
+            out.println("<div class='script-address-row'><input id='scriptAddress' name='script' type='text' required autocomplete='off' spellcheck='false' value='" + address + "'>");
+            out.println("<select id='scriptHistory' aria-label='Recent scripts' title='Recent scripts'><option value=''>Recent scripts</option></select><button type='submit'>Go</button></div></form>");
             out.println("Pick <a href='ScriptGUIServletPick'>another</a>...\n");
             out.println("<br><small>key="+key+" "+uri+"</small> ");
-            out.println("<script>startScriptPage();</script>");
+            out.println("<script>startScriptAddress();startScriptPage();</script>");
             out.println("</body>");
             out.close();
         }

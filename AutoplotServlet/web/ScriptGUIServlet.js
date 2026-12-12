@@ -23,6 +23,41 @@ async function startScriptPage() {
     const message = document.getElementById('placeholderMessage');
     const detail = document.getElementById('placeholderDetail');
     const overlay = document.getElementById('scriptOverlay');
+    // Keep one completed image per browser tab, across parameter submissions.
+    // Store bytes rather than a server URL, which may expire or trigger a job.
+    const previousKey = 'autoplot.previousPlot.v1:' + location.pathname;
+    const scriptAddress = document.getElementById('scriptAddress').value;
+    const frame = document.getElementById('plotFrame');
+    const previous = document.createElement('img');
+    previous.id = 'previousPlot';
+    previous.alt = 'Previous result for this script';
+    previous.hidden = true;
+    frame.insertBefore(previous, placeholder);
+    let finished = false;
+    try {
+        const saved = JSON.parse(sessionStorage.getItem(previousKey) || 'null');
+        if (saved && saved.script === scriptAddress &&
+                saved.image.startsWith('data:image/png;base64,')) {
+            previous.onload = () => {
+                if (!finished) {
+                    previous.hidden = false;
+                    frame.classList.add('has-previous-plot');
+                }
+            };
+            previous.src = saved.image;
+        }
+    } catch (e) { /* Storage is optional. */ }
+    function rememberPlot(bytes) {
+        const reader = new FileReader();
+        reader.onload = () => {
+            try {
+                sessionStorage.setItem(previousKey, JSON.stringify({
+                    script: scriptAddress, image: reader.result
+                }));
+            } catch (e) { /* Large images may exceed the storage quota. */ }
+        };
+        reader.readAsDataURL(new Blob([bytes], {type: 'image/png'}));
+    }
     function showFailure(text) {
         placeholder.classList.add('plot-failed');
         message.textContent = 'Autoplot could not display the plot';
@@ -65,6 +100,10 @@ async function startScriptPage() {
                     const objectURL = URL.createObjectURL(new Blob([bytes], { type: 'image/png' }));
                     img.onload = () => {
                         URL.revokeObjectURL(objectURL);
+                        finished = true;
+                        previous.hidden = true;
+                        frame.classList.remove('has-previous-plot');
+                        rememberPlot(bytes);
                         img.hidden = false;
                         placeholder.hidden = true;
                         overlay.hidden = false;
@@ -154,4 +193,56 @@ function scriptCrosshair(img, bytes) {
         ctx.lineTo(a.right, y);
         ctx.stroke();
     };
+}
+
+/* Recent script addresses are local to this browser, not the server. */
+function startScriptAddress() {
+    const field = document.getElementById('scriptAddress');
+    const list = document.getElementById('scriptHistory');
+    const key = 'autoplot.scriptHistory.v1:' + location.pathname;
+    let recent = [];
+    try {
+        const saved = JSON.parse(localStorage.getItem(key) || '[]');
+        if (Array.isArray(saved))
+            recent = saved.filter(value => typeof value === 'string');
+    } catch (e) { /* Storage may be disabled. */ }
+    function save() {
+        try { localStorage.setItem(key, JSON.stringify(recent)); }
+        catch (e) { /* Navigation still works without storage. */ }
+    }
+    function refresh() {
+        list.textContent = '';
+        list.add(new Option('Recent scripts', ''));
+        recent.forEach(address => {
+            const option = document.createElement('option');
+            option.value = address;
+            option.textContent = address;
+            list.appendChild(option);
+        });
+        if (recent.length) list.add(new Option('Clear history', '__clear__'));
+    }
+    // Avoid persisting addresses with credentials or query tokens.
+    function remember(address) {
+        try {
+            const url = new URL(address);
+            if (!['http:', 'https:', 'ftp:'].includes(url.protocol) ||
+                    url.username || url.password || url.search || url.hash)
+                return;
+        } catch (e) { return; }
+        recent = [address].concat(recent.filter(value => value !== address)).slice(0, 50);
+        save();
+    }
+    remember(field.value);
+    refresh();
+    list.addEventListener('change', () => {
+        if (list.value === '__clear__') {
+            recent = [];
+            save();
+            refresh();
+        } else if (list.value) {
+            field.value = list.value;
+            list.selectedIndex = 0;
+            field.focus();
+        }
+    });
 }
