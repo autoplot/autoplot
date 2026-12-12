@@ -19,6 +19,16 @@ async function startScriptPage() {
     consoleURL.searchParams.delete('progress');
     consoleURL.searchParams.set('liveConsole', '1');
     const live = document.getElementById('liveConsole');
+    const placeholder = document.getElementById('plotPlaceholder');
+    const message = document.getElementById('placeholderMessage');
+    const detail = document.getElementById('placeholderDetail');
+    const overlay = document.getElementById('scriptOverlay');
+    function showFailure(text) {
+        placeholder.classList.add('plot-failed');
+        message.textContent = 'Autoplot could not display the plot';
+        detail.textContent = text;
+        bar.hidden = true;
+    }
     let failures = 0;
     async function poll() {
         try {
@@ -26,7 +36,7 @@ async function startScriptPage() {
             if (!r.ok)
                 throw Error('HTTP ' + r.status);
             const fields = (await r.text()).split('|'), state = fields[0], size = Number(fields[1]), value = Number(fields[2]);
-            failures = 0;
+
             try {
                 const cr = await fetch(consoleURL, { cache: 'no-store' });
                 if (cr.ok)
@@ -42,14 +52,22 @@ async function startScriptPage() {
             }
             else
                 bar.removeAttribute('value');
+            message.textContent = state === 'queued' ? 'Autoplot is waiting for a worker' : 'Autoplot is running on the server';
+            detail.textContent = status.textContent;
             if (state === 'ready' || state === 'failed') {
                 bar.hidden = true;
                 if (state === 'ready') {
+                    message.textContent = 'Autoplot is loading your plot';
                     const imageResponse = await fetch(url);
                     if (!imageResponse.ok)
                         throw Error('Image HTTP ' + imageResponse.status);
                     const bytes = await imageResponse.arrayBuffer();
+                    const objectURL = URL.createObjectURL(new Blob([bytes], { type: 'image/png' }));
                     img.onload = () => {
+                        URL.revokeObjectURL(objectURL);
+                        img.hidden = false;
+                        placeholder.hidden = true;
+                        overlay.hidden = false;
                         clearImageSizeWhenLoaded(img);
                         try {
                             scriptCrosshair(img, bytes);
@@ -58,17 +76,23 @@ async function startScriptPage() {
                             console.warn(e);
                         }
                     };
-                    img.src = URL.createObjectURL(new Blob([bytes], { type: 'image/png' }));
+                    img.onerror = () => {
+                        URL.revokeObjectURL(objectURL);
+                        showFailure('The server returned an unreadable image. Try Recalculate.');
+                    };
+                    img.src = objectURL;
                 }
                 else
-                    img.hidden = true;
+                    showFailure(status.textContent);
                 return;
             }
+            failures = 0;
         }
         catch (e) {
             status.textContent = 'Waiting for server: ' + e.message;
+            detail.textContent = status.textContent;
             if (++failures >= 10) {
-                bar.hidden = true;
+                showFailure(status.textContent + '. Try reloading the page.');
                 return;
             }
         }

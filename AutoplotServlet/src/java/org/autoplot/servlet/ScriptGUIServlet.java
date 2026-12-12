@@ -824,7 +824,7 @@ public class ScriptGUIServlet extends HttpServlet {
             out.println("<head>");
             out.println("<meta name='viewport' content='width=device-width, initial-scale=1'>");
             out.println("<title>"+name+"</title>");
-            out.println("<script src=\"ScriptGUIServlet.js\"></script><script defer src=\"ScriptParameterEditor.js?v=20261211b\"></script><link rel=\"stylesheet\" href=\"ScriptGUIServlet.css\">");
+            out.println("<script src=\"ScriptGUIServlet.js?v=20261212b\"></script><script defer src=\"ScriptParameterEditor.js?v=20261211b\"></script><link rel=\"stylesheet\" href=\"ScriptGUIServlet.css?v=20261212b\">");
             out.println("</head>");
             out.println("<body>");
             if ( sd.getTitle().length()>0 ) {
@@ -841,6 +841,7 @@ public class ScriptGUIServlet extends HttpServlet {
             out.println("<table><tr>");
             out.println("<td valign='top'>");
             out.println("<form action='ScriptGUIServlet'>");
+            out.println("<div class='parameter-scroll' role='region' aria-label='Script parameters' tabindex='0'>");
             for (Param p : sd.getParams()) {
                 ScriptParameterEditor.write(out, p, isBoolean(p));
             }
@@ -849,6 +850,7 @@ public class ScriptGUIServlet extends HttpServlet {
                 out.println("<br><br>");
             }
             
+            out.println("</div>");
             out.println("<input type='hidden' name='script' value='"+scriptURI+"'>\n");
             out.println("<input type='submit' value='Run script'> <button name='recalculate' value='1'>Recalculate</button>\n");
             out.println("<hr>\n");
@@ -858,7 +860,7 @@ public class ScriptGUIServlet extends HttpServlet {
             out.println( "</td>\n");
             out.println( "<td valign='top'>\n");
             out.println( "<div border=1></div>\n");
-            out.println("<div id='jobStatus'>Waiting for script…</div><progress id='jobProgress'></progress><div id='plotFrame'><img id='outputImage' data-src='ScriptGUIServlet?img=1&key="+key+sparams+"' alt='image' width='800' height='500'><canvas id='scriptOverlay'></canvas><div id='scriptReadout' hidden></div></div>\n" );
+            out.println("<div id='jobStatus'>Waiting for script…</div><progress id='jobProgress'></progress><div id='plotFrame'><div id='plotPlaceholder' role='status'><div class='skeleton-title'></div><div class='skeleton-plot'></div><div class='skeleton-axis'></div><strong id='placeholderMessage'>Autoplot is running on the server</strong><small id='placeholderDetail'>Your plot will appear here when it is ready.</small></div><img hidden id='outputImage' data-src='ScriptGUIServlet?img=1&key="+key+sparams+"' alt='image' width='800' height='500'><canvas hidden id='scriptOverlay'></canvas><div id='scriptReadout' hidden></div></div>\n" );
             out.println( "</td>\n");
             out.println( "</tr>\n");
             out.println( "</table>\n");
