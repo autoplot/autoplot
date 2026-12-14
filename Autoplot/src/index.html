@@ -30,8 +30,10 @@
 
         <p>Autoplot's development is guided by feedback from those using it.  Thanks for your feedback!</p>
                 
-        <p>Bugfixes (2026-12-09):</p>
+        <p>Bugfixes (2026-12-14):</p>
         <ul>
+            <li>Corrections to <a href="https://github.com/autoplot/dev/blob/master/rfe/sf/533/demoLookupAxis.jy">LookupAxis</a>.
+            <li>datumRange(Datum,Datum) works properly again.
             <li><a href="https://sourceforge.net/p/autoplot/bugs/2933/">2933</a>: vap+inline:    0,949;     1,662;     ..." is properly handled as a table of numbers.
             <li>ChatGPT pointed out that the .wav reader should not assume fixed-length header.
             <li>DatumVector properly supports nominal data.
@@ -54,6 +56,7 @@
         </ul>
         <p>Features:</p>
         <ul>
+            <li>New ChatGPT-based ScriptGUIServlet has progress feedback and improved controls.
             <li>Jython params can have maxWidth and minWidth constraints on time ranges.
             <li>ChatGPT-written mp3 reader added.
             <li>StringTools.lineSplit added, was private method in HapiDataSource.
