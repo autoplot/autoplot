@@ -90,6 +90,9 @@ import org.das2.qds.SemanticOps;
 import org.das2.qds.ops.Ops;
 import org.das2.qstream.SimpleStreamFormatter;
 import org.das2.qstream.StreamException;
+import org.das2.system.DefaultMonitorFactory;
+import org.das2.system.DefaultMonitorFactory.MonitorEntry;
+import org.das2.system.MonitorFactory;
 import org.das2.util.filesystem.FileSystem;
 
 /**
@@ -2101,7 +2104,65 @@ addBottomDecoration( dom.canvases[0], paint )
 
         state.model.doSave( new File( filename ) );
     }
+    
+    private void aggregateMonitors( DefaultMonitorFactory.MonitorEntry[] monitors, ProgressMonitor monitor ) {
+        int totalSize=0;
+        int totalProgress=0;
+        for ( int i=0; i<monitors.length; i++ ) {
+            MonitorEntry ent= monitors[i];
+            totalSize+=100;
+            if ( ent.getMonitor().isCancelled() ) {
+                monitor.cancel();
+            }
+            if ( ent.getMonitor().isFinished() ) {
+                totalProgress+=100;
+            } else if ( ent.getMonitor().isStarted() ) {
+                if ( ent.getMonitor().getTaskProgress()>-1 ) {
+                    totalProgress+= 100 * ent.getMonitor().getTaskProgress() / ent.getMonitor().getTaskSize();
+                } else {
+                    totalProgress+= 10;
+                }
+            }
+        }
+        monitor.setTaskSize(totalSize);
+        monitor.setTaskProgress(totalProgress);
 
+    }
+    
+    /**
+     * load the .vap file.  This is implemented by calling plot on the URI.
+     * @param filename local or remote filename like https://autoplot.org/data/autoplot.vap
+     * @param monitor
+     * @throws java.io.IOException
+     */
+    public void load( String filename, ProgressMonitor monitor ) throws IOException {
+        maybeInitModel();
+        if ( state.view!=null && state.view.isExpertMode() ) {
+            state.view.dataSetSelector.setValue(filename);
+        }
+        DefaultMonitorFactory dmf=null;
+        MonitorFactory mf= state.dom.getController().getMonitorFactory();
+        if ( mf instanceof DefaultMonitorFactory ) {
+            dmf= (DefaultMonitorFactory)mf;
+        }
+        monitor.started();
+        state.model.resetDataSetSourceURL(filename,monitor.getSubtaskMonitor("read .vap file"));
+        if ( dmf!=null ) {
+            logger.log(Level.FINE, "enter waitUntilIdle, pendingChanges={0}", state.dom.getController().isPendingChanges());
+            DasCanvas canvas= state.dom.getCanvases(0).getController().getDasCanvas();
+            while ( state.dom.getController().isPendingChanges() ) {
+                logger.fine("waiting for canvas");
+                aggregateMonitors(dmf.getMonitors(), monitor);
+                canvas.waitUntilIdle();
+            }
+            canvas.waitUntilIdle();
+            logger.fine("done waiting");
+        } else {
+            if ( !SwingUtilities.isEventDispatchThread() ) state.model.waitUntilIdle();
+        }
+        monitor.finished();
+    }
+    
     /**
      * load the .vap file.  This is implemented by calling plot on the URI.
      * @param filename local or remote filename like https://autoplot.org/data/autoplot.vap
