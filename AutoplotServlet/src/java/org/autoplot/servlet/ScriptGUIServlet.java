@@ -906,7 +906,7 @@ public class ScriptGUIServlet extends HttpServlet {
             out.println("<head>");
             out.println("<meta name='viewport' content='width=device-width, initial-scale=1'>");
             out.println("<title>" + escapedTitle + "</title>");
-            out.println("<script src=\"ScriptGUIServlet.js?v=20261212f\"></script><script defer src=\"ScriptParameterEditor.js?v=20261211b\"></script><link rel=\"stylesheet\" href=\"ScriptGUIServlet.css?v=20261212f\">");
+            out.println("<script src=\"ScriptGUIServlet.js?v=20261212f\"></script><script defer src=\"ScriptParameterEditor.js?v=20261214b\"></script><link rel=\"stylesheet\" href=\"ScriptGUIServlet.css?v=20261214b\">");
             out.println("</head>");
             out.println("<body>");
             out.println("<h1>" + escapedTitle + "</h1>");

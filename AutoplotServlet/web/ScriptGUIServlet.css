@@ -284,3 +284,50 @@ td:first-child {
     content: " — previous result shown";
     font-weight: normal;
 }
+
+/* Boolean parameters use a single compact row, like desktop Autoplot. */
+.script-param.boolean-param {
+    margin-bottom: 3px;
+}
+.boolean-param .param-controls {
+    flex-wrap: nowrap;
+    min-height: 27px;
+    gap: 5px;
+}
+.boolean-param .param-checkbox {
+    flex: 0 0 auto;
+    margin: 0;
+}
+.boolean-param label {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+    cursor: pointer;
+    overflow-wrap: anywhere;
+}
+.boolean-param .param-reset {
+    min-width: 25px;
+    padding: 2px 6px;
+    line-height: 20px;
+}
+@media (max-width: 760px) {
+    .boolean-param .param-controls {
+        min-height: 44px;
+    }
+    .boolean-param .param-reset {
+        min-width: 44px;
+    }
+    .boolean-param label {
+        align-self: stretch;
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        column-gap: 4px;
+    }
+}
+
+/* Invalid input is visible without adding another row. */
+.param-controls input.constraint-warning {
+    background-color: #fff0ee;
+    border-color: #c65b50;
+}

@@ -27,9 +27,13 @@ final class ScriptParameterEditor {
         String value = html(p.value == null ? p.deft : p.value);
         String defaultValue = html(p.deft);
         boolean timeRange = p.type == 'T' || "timerange".equals(p.name);
-        out.println("<div class='script-param' data-default='" + defaultValue + "'>");
-        out.println("<label for='param-" + name + "'>" + name
-                + " <em>" + html(p.doc) + "</em></label>");
+        String label = "<label for='param-" + name + "'>" + name
+                + " <em>" + html(p.doc) + "</em></label>";
+        out.println("<div class='script-param" + (checkbox ? " boolean-param" : "")
+                + "' data-default='" + defaultValue + "'>");
+        if (!checkbox) {
+            out.println(label);
+        }
         out.println("<div class='param-controls'>");
         String attrs = " id='param-" + name + "' name='" + name + "' class='param-value'";
         if (checkbox) {
@@ -41,6 +45,7 @@ final class ScriptParameterEditor {
                     + "' class='param-checkbox' data-true='" + trueValue
                     + "' data-false='" + falseValue + "'"
                     + (checked ? " checked" : "") + ">");
+            out.println(label);
             out.println("<input type='hidden' name='" + name
                     + "' class='param-value' value='"
                     + (checked ? trueValue : falseValue) + "'>");
@@ -55,7 +60,7 @@ final class ScriptParameterEditor {
         } else {
             boolean examples = p.examples != null && !p.examples.isEmpty();
             String list = timeRange || examples ? " list='examples-" + name + "'" : "";
-            out.println("<input type='text'" + attrs + list + " value='" + value + "'>");
+            out.println("<input type='text'" + attrs + list + constraintAttributes(p) + " value='" + value + "'>");
             if (timeRange || examples) {
                 out.println("<datalist id='examples-" + name + "'>");
                 if (examples) {
@@ -74,17 +79,48 @@ final class ScriptParameterEditor {
         }
         // Preserve the desktop convention for short defaults.
         boolean compact = timeRange || String.valueOf(p.deft).length() > 12;
-        String resetDescription = "Restore default: " + defaultValue;
+        String resetLabel = defaultValue;
+        if (checkbox) {
+            resetLabel = ("1".equals(defaultValue) || "T".equals(defaultValue)) ? "T" : "F";
+        }
+        String resetDescription = "Restore default: " + resetLabel;
         out.println("<button type='button' class='param-reset"
                 + (compact ? " param-reset-icon" : "") + "' data-action='reset'"
                 + " title='" + resetDescription + "'"
                 + " aria-label='" + resetDescription + "'>"
-                + (compact ? "<span aria-hidden='true'>&#8634;</span>" : defaultValue)
+                + (compact ? "<span aria-hidden='true'>&#8634;</span>" : resetLabel)
                 + "</button></div>");
         if (timeRange) {
             out.println("<input type='date' class='range-calendar' hidden>");
         }
         out.println("<div class='param-error' role='status'></div></div>");
+    }
+
+    /** Export constraints for the browser without changing the text control. */
+    private static String constraintAttributes(Param p) {
+        if (p.constraints == null) {
+            return "";
+        }
+        StringBuilder attrs = new StringBuilder();
+        StringBuilder tooltip = new StringBuilder();
+        for (String key : new String[]{"min", "max", "regex"}) {
+            Object value = p.constraints.get(key);
+            if (value == null || (!"regex".equals(key) && p.type != 'F')) {
+                continue;
+            }
+            attrs.append(" data-").append(key).append("='").append(html(value)).append("'");
+            tooltip.append(key).append(": ").append(value).append("; ");
+        }
+        if (p.type == 'F' && attrs.length() > 0) {
+            attrs.append(" data-numeric='true'");
+            if (p.deft instanceof Integer || p.deft instanceof Long) {
+                attrs.append(" data-integer='true'");
+            }
+        }
+        if (tooltip.length() > 0) {
+            attrs.append(" title='").append(html(tooltip)).append("'");
+        }
+        return attrs.toString();
     }
 
     /** Use the same range arithmetic as the desktop application. */

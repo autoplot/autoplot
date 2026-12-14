@@ -1,3 +1,59 @@
+/* Keep constraint feedback inside the existing input control. */
+function initializeConstraints(field, defaultValue) {
+    const d = field.dataset;
+    if (d.min === undefined && d.max === undefined && d.regex === undefined) {
+        return;
+    }
+    const min = d.min === undefined ? -Infinity : Number(d.min);
+    const max = d.max === undefined ? Infinity : Number(d.max);
+    let regex = null;
+    if (d.regex !== undefined) {
+        try {
+            regex = new RegExp('^(?:' + d.regex + ')$');
+        } catch (exception) {
+            // Java-only regex syntax cannot reliably be checked in the browser.
+            console.warn('Unsupported browser regex for ' + field.name);
+        }
+    }
+    function number(value) {
+        return /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(value.trim())
+            ? Number(value) : NaN;
+    }
+    function valid(value) {
+        const n = number(value);
+        return (!d.numeric || (Number.isFinite(n) && n >= min && n <= max
+            && (!d.integer || Number.isInteger(n))))
+            && (!regex || regex.test(value));
+    }
+    let lastValid = valid(field.value) ? field.value : defaultValue;
+    function feedback() {
+        const ok = valid(field.value);
+        if (ok) lastValid = field.value;
+        field.classList.toggle('constraint-warning', !ok);
+        field.setAttribute('aria-invalid', String(!ok));
+    }
+    function constrain() {
+        if (!valid(field.value)) {
+            const n = number(field.value);
+            if (d.numeric && Number.isFinite(n) && (n < min || n > max)) {
+                const bounded = String(Math.max(min, Math.min(max, n)));
+                field.value = valid(bounded) ? bounded : lastValid;
+            } else {
+                field.value = lastValid;
+            }
+        }
+        feedback();
+    }
+    field.addEventListener('input', feedback);
+    field.addEventListener('blur', constrain);
+    field.form.addEventListener('submit', constrain);
+    field.form.addEventListener('formdata', event => {
+        constrain();
+        event.formData.set(field.name, field.value);
+    });
+    feedback();
+}
+
 /* Parameter controls are independent of script execution and progress polling. */
 function initializeParameterEditor(row) {
     const field = row.querySelector('.param-value');
@@ -5,6 +61,8 @@ function initializeParameterEditor(row) {
     const calendar = row.querySelector('.range-calendar');
     const error = row.querySelector('.param-error');
     const historyKey = 'autoplot.timerange.history';
+
+    initializeConstraints(field, row.dataset.default);
 
     if (checkbox) {
         // The named hidden input is the only submitted checkbox value.
@@ -72,6 +130,7 @@ function initializeParameterEditor(row) {
                 field.value = checkbox.checked ? checkbox.dataset.true : checkbox.dataset.false;
             } else {
                 field.value = value;
+                field.dispatchEvent(new Event('input'));
             }
         } else if (action === 'calendar') {
             calendar.hidden = !calendar.hidden;
