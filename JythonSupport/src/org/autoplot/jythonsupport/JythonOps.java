@@ -367,9 +367,13 @@ public class JythonOps {
      */    
     public static DatumRange datumRange( PyObject arg0, PyObject arg1 ) {
         if ( arg1 instanceof PyJavaInstance ) {
-            Units u= (Units) ((PyJavaInstance)arg1).__tojava__(Units.class);
-            if ( u!=null ) {
-                return datumRange( arg0, u );
+            try {
+                Units u= (Units) ((PyJavaInstance)arg1).__tojava__(Units.class);
+                if ( u!=null ) {
+                    return datumRange( arg0, u );
+                }
+            } catch ( Exception ex ) {
+                //ignore, I think it's just two datums.
             }
         }
         Datum d1= datum( arg0 );
