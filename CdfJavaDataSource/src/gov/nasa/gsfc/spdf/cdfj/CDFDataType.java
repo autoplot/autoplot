@@ -68,6 +68,10 @@ public final class CDFDataType {
      * TT2000
      */
     public static final CDFDataType TT2000 = new CDFDataType(33);
+    /** Exact CDF_FLOAT identifier, distinct from REAL4. */
+    public static final CDFDataType FLOAT_ALIAS = new CDFDataType(44);
+    /** Exact CDF_DOUBLE identifier, distinct from REAL8. */
+    public static final CDFDataType DOUBLE_ALIAS = new CDFDataType(45);
     int type;
     private CDFDataType(int type) {
         this.type = type;
