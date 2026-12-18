@@ -2652,6 +2652,25 @@ public class ApplicationController extends DomNodeController implements RunLater
     }
 
     /**
+     * Return properties which are implicitly coupled to the
+     * specified property through controller logic.
+     */
+    private List<String> getImplicitlyBoundProperties(
+            DomNode node, String property) {
+
+        if (node instanceof Axis) {
+            if (Axis.PROP_RANGE.equals(property)) {
+                return Collections.singletonList(Axis.PROP_SCALE);
+            }
+            if (Axis.PROP_SCALE.equals(property)) {
+                return Collections.singletonList(Axis.PROP_RANGE);
+            }
+        }
+
+        return Collections.emptyList();
+    }
+    
+    /**
      * Find existing bindings which conflict with a proposed binding.
      *
      * Cycles consisting entirely of identity bindings are permitted.
@@ -2738,6 +2757,24 @@ public class ApplicationController extends DomNodeController implements RunLater
             path.remove(path.size() - 1);
         }
 
+        // Follow implicit dependencies between properties of a node.
+        // These behave like opaque converters, but cannot be removed.
+        DomNode node = DomUtil.getElementById(application, srcId);
+
+        if (node != null) {
+            for (String implicitProp :
+                    getImplicitlyBoundProperties(node, srcProp)) {
+
+                if (findConflictingBindingPath(
+                        graph,
+                        srcId, implicitProp,
+                        dstId, dstProp,
+                        true, visited, path)) {
+                    return true;
+                }
+            }
+        }
+        
         visited.remove(vertex);
 
         return false;
