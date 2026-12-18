@@ -28,7 +28,7 @@ public final class DomBindingDialog extends JDialog {
     private final Bridge bridge;
     private final Component canvas;
     private final Object source;
-    private final JComboBox<String> mode = new JComboBox<>(
+    private JComboBox<String> mode = new JComboBox<>(
             new String[]{SINGLE, TITLES, RANGE_LOG, ALL});
     private final JComboBox<PropertyDescriptor> sourceProperty = new JComboBox<>();
     private final JPanel targetRows = new JPanel();
@@ -53,6 +53,11 @@ public final class DomBindingDialog extends JDialog {
 
         sourceProperty.setRenderer(new DescriptorRenderer());
         fill(sourceProperty, properties(source));
+        
+        if ( source instanceof Application ) {
+            mode = new JComboBox<>(
+            new String[]{SINGLE});
+        }
         mode.addActionListener(e -> refreshMode());
         sourceProperty.addActionListener(e -> {
             if (!updating) resetTargetDefaults();
@@ -120,6 +125,10 @@ public final class DomBindingDialog extends JDialog {
         } else if (bean instanceof Annotation) {
             names = new String[] {
                 "text", "background", "foreground", "xrange", "yrange", "anchorOffset", "borderType", "anchorBorderType", "anchorStyle"
+            };
+        } else if (bean instanceof Application) {
+            names = new String[] {
+                "timeRange"
             };
         } else {
             return Collections.emptyList();
@@ -236,6 +245,9 @@ public final class DomBindingDialog extends JDialog {
                 if (prior != null) select(property, prior);
                 else select(property, src == null ? null : src.getName());
                 // If the previous override became invalid, leave it unselected.
+                if ( property.getSelectedItem()==null && matches.size()==1 ) {
+                    property.setSelectedIndex(0);
+                }
                 property.setEnabled(SINGLE.equals(mode.getSelectedItem()));
             } finally {
                 updating = false;
