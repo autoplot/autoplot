@@ -182,6 +182,7 @@ public class AppScriptPanelSupport {
     
     private boolean scriptIsAlreadyShowing( String sfile ) {
         try {
+            if ( sfile==null ) return false;
             URISplit split=  URISplit.parse(sfile);
             if ( split.params!=null ) {
                 Map<String,String> params= URISplit.parseParams(split.params);
