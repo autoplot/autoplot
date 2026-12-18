@@ -1612,7 +1612,23 @@ public class GuiSupport {
             mouseAdapter.addMenuItem(addPlotMenu);
             expertMenuItems.add( addPlotMenu );
         }
-        
+
+        if ( axis==plot.getXaxis() ) {
+            item = new JMenuItem(new AbstractAction("Bind Application Time Range to...") {
+                @Override
+                public void actionPerformed(ActionEvent e) {
+                    org.das2.util.LoggerManager.logGuiEvent(e);                
+                    DomBindingDialog dialog = new DomBindingDialog(
+                        SwingUtilities.getWindowAncestor(dasAxis),
+                        dasAxis.getCanvas(),
+                        dom,
+                        new AutoplotBindingBridge(dom)
+                    );
+                    dialog.setVisible(true);
+                }
+            });
+            mouseAdapter.addMenuItem(item);
+        }
         JMenu bindingMenu = new JMenu("Binding");
 
         mouseAdapter.addMenuItem(bindingMenu);
