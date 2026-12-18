@@ -2592,6 +2592,158 @@ public class ApplicationController extends DomNodeController implements RunLater
     }    
 
     /**
+     * Find existing bindings which conflict with a proposed binding.
+     *
+     * Cycles consisting entirely of identity bindings are permitted.
+     * Cycles involving converters are considered inconsistent until
+     * we have a mechanism for proving converter consistency.
+     *
+     * The returned bindings can be removed to resolve the conflict.
+     * This method does not modify the application.
+     *
+     * @param src source node
+     * @param srcProp source property
+     * @param dst destination node
+     * @param dstProp destination property
+     * @param converter proposed converter, or null
+     * @return bindings to remove
+     * @author ChatGPT https://chatgpt.com/c/6b25ac58-8d10-83e9-a94b-3b3c2d6bfc61
+     */
+    public List<BindingModel> findBindingConflicts(
+            DomNode src, String srcProp,
+            DomNode dst, String dstProp,
+            Converter converter) {
+
+        Map<BindingModel, Binding> graph =
+                new HashMap<>(bindingImpls);
+
+        List<BindingModel> conflicts = new ArrayList<>();
+
+        while (true) {
+            List<BindingModel> path = new ArrayList<>();
+
+            boolean found = findConflictingBindingPath(
+                    graph,
+                    src.getId(), srcProp,
+                    dst.getId(), dstProp,
+                    converter != null,
+                    new HashSet<List<String>>(),
+                    path);
+
+            if (!found || path.isEmpty()) {
+                break;
+            }
+
+            // Prefer removing a converter over an identity binding.
+            BindingModel remove = path.get(path.size() - 1);
+
+            for (BindingModel b : path) {
+                if (graph.get(b).getConverter() != null) {
+                    remove = b;
+                    break;
+                }
+            }
+
+            conflicts.add(remove);
+            graph.remove(remove);
+        }
+
+        return conflicts;
+    }
+
+    /**
+     * Find existing bindings which conflict with a proposed binding.
+     *
+     * Cycles consisting entirely of identity bindings are permitted.
+     * Cycles involving converters are considered inconsistent until
+     * we have a mechanism for proving converter consistency.
+     *
+     * The returned bindings can be removed to resolve the conflict.
+     * This method does not modify the application.
+     *
+     * @param src source node
+     * @param srcProp source property
+     * @param dst destination node
+     * @param dstProp destination property
+     * @return bindings to remove
+     * @author ChatGPT https://chatgpt.com/c/6b25ac58-8d10-83e9-a94b-3b3c2d6bfc61
+     */    
+    public List<BindingModel> findBindingConflicts(
+        DomNode src, String srcProp,
+        DomNode dst, String dstProp) {
+
+        return findBindingConflicts(
+            src, srcProp, dst, dstProp, null);
+    }
+
+    
+    /**
+     * Find a simple path which would form an inconsistent cycle
+     * when the proposed binding is added.
+     * @author ChatGPT https://chatgpt.com/c/6b25ac58-8d10-83e9-a94b-3b3c2d6bfc61
+     */
+    private boolean findConflictingBindingPath(
+            Map<BindingModel, Binding> graph,
+            String srcId, String srcProp,
+            String dstId, String dstProp,
+            boolean hasConverter,
+            HashSet<List<String>> visited,
+            List<BindingModel> path) {
+
+        if (srcId.equals(dstId) && srcProp.equals(dstProp)) {
+            return hasConverter;
+        }
+
+        List<String> vertex = Arrays.asList(srcId, srcProp);
+
+        if (!visited.add(vertex)) {
+            return false;
+        }
+
+        for (Entry<BindingModel, Binding> entry : graph.entrySet()) {
+            BindingModel b = entry.getKey();
+
+            String nextId;
+            String nextProp;
+
+            if (b.getSrcId().equals(srcId)
+                    && b.getSrcProperty().equals(srcProp)) {
+
+                nextId = b.getDstId();
+                nextProp = b.getDstProperty();
+
+            } else if (b.getDstId().equals(srcId)
+                    && b.getDstProperty().equals(srcProp)) {
+
+                nextId = b.getSrcId();
+                nextProp = b.getSrcProperty();
+
+            } else {
+                continue;
+            }
+
+            path.add(b);
+
+            boolean converted = hasConverter
+                    || entry.getValue().getConverter() != null;
+
+            if (findConflictingBindingPath(
+                    graph,
+                    nextId, nextProp,
+                    dstId, dstProp,
+                    converted, visited, path)) {
+                return true;
+            }
+
+            path.remove(path.size() - 1);
+        }
+
+        visited.remove(vertex);
+
+        return false;
+    }
+
+    /**
      * binds two bean properties together.  Bindings are bidirectional, but
      * the initial copy is from src to dst.  In MVC terms, src should be the model
      * and dst should be a view.  The properties must fire property
@@ -2649,6 +2801,26 @@ public class ApplicationController extends DomNodeController implements RunLater
             throw new IllegalArgumentException(ex);
         }
 
+        if (dst instanceof DomNode) {
+
+            if (src == dst && srcProp.equals(dstProp)) {
+                logger.warning("Ignoring binding of property to itself");
+                return;
+            }
+
+            List<BindingModel> conflicts = findBindingConflicts(
+                    src, srcProp,
+                    (DomNode) dst, dstProp,
+                    converter);
+
+            for (BindingModel conflict : conflicts) {
+                logger.log(Level.WARNING,
+                        "Removing conflicting binding: {0}", conflict);
+
+                removeBinding(conflict);
+            }
+        }
+        
         // now do the implementation
         BindingGroup bc;
         synchronized (bindingContexts) {
