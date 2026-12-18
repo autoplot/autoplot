@@ -2,6 +2,7 @@ package org.autoplot.dom;
 
 import java.awt.Component;
 import java.awt.Point;
+import java.awt.Rectangle;
 import org.das2.graph.DasAnnotation;
 import org.das2.graph.DasAxis;
 import org.das2.graph.DasCanvas;
@@ -60,6 +61,10 @@ public final class AutoplotBindingBridge implements DomBindingDialog.Bridge {
                 }
             }
             c = c.getParent();
+        }
+        Rectangle canvasRectangle= new Rectangle(0,dasCanvas.getHeight()-50,50,50);
+        if ( canvasRectangle.contains(pointInClicked) ) {
+            return application;
         }
         return null;
     }

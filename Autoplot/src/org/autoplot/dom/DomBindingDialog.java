@@ -2,6 +2,7 @@ package org.autoplot.dom;
 
 import java.awt.*;
 import java.awt.event.*;
+import java.awt.geom.Rectangle2D;
 import java.beans.*;
 import java.lang.reflect.Method;
 import java.util.*;
@@ -372,6 +373,8 @@ public final class DomBindingDialog extends JDialog {
                             selected= ((Axis)found).getController().getDasAxis().getBounds();
                         } else if ( found instanceof Annotation ) {
                             selected= ((Annotation)found).getController().getDasAnnotation().getBounds();
+                        } else if ( found instanceof Application ) {
+                            selected= new Rectangle(0,((Application)found).getCanvases(0).getHeight()-50,50,50);                            
                         } else {
                             selected= null;
                         }
@@ -414,6 +417,14 @@ public final class DomBindingDialog extends JDialog {
                 g.setColor( new Color( 255, 100, 100, 80 ) );
                 g.fillRect( selected.x, selected.y, selected.width, selected.height );
             }
+            g.setColor(Color.LIGHT_GRAY);
+            int h= canvas.getHeight();
+            Point p2 = SwingUtilities.convertPoint(PickerGlassPane.this, new Point(0, 0), canvas);
+            FontMetrics fm= g.getFontMetrics();
+            Rectangle2D r= fm.getStringBounds("dom.timeRange", g);
+            r= new Rectangle2D.Double( r.getX()-p2.x, r.getY()+h-50-p2.y+fm.getAscent(), 50, 50 );
+            g.drawRoundRect( (int)r.getX(), (int)r.getY(), (int)r.getWidth(), (int)r.getHeight(), 5, 5 );
+            //g.drawString("dom.timeRange", (int)r.getX()+1,  (int)r.getY()+g.getFontMetrics().getAscent() );
         }
         
     }
@@ -463,7 +474,11 @@ public final class DomBindingDialog extends JDialog {
             if (pairs.isEmpty()) skipped++;
             for (Pair pair : pairs) {
                 try {
-                    bridge.bind(source, pair.a, row.node, pair.b);
+                    if ( pair.b.equals(Application.PROP_TIMERANGE) && row.node instanceof Application ) {
+                        bridge.bind(row.node, pair.b, source, pair.a );
+                    } else {
+                        bridge.bind(source, pair.a, row.node, pair.b);
+                    }
                     succeeded++;
                 } catch (Exception ex) {
                     failed++;
