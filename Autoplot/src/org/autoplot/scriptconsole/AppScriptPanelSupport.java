@@ -152,9 +152,7 @@ public class AppScriptPanelSupport {
 
     private boolean canDisplayDataSourceScript( String sfile ) {
         URISplit split;
-        if (sfile == null) {
-            return false;
-        }
+
         split = URISplit.parse(sfile);
         if (!( URISplit.implicitVapScheme(split).endsWith("jyds") ) ) {
             return false;
@@ -182,7 +180,6 @@ public class AppScriptPanelSupport {
     
     private boolean scriptIsAlreadyShowing( String sfile ) {
         try {
-            if ( sfile==null ) return false;
             URISplit split=  URISplit.parse(sfile);
             if ( split.params!=null ) {
                 Map<String,String> params= URISplit.parseParams(split.params);
@@ -240,6 +237,8 @@ public class AppScriptPanelSupport {
             } else {
                 fsfile= split.file;
             }
+            
+            if ( fsfile==null ) return false;
             
             if ( canDisplayDataSourceScript( fsfile )==false ) {
                 return false;
