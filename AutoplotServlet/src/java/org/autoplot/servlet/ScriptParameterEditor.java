@@ -84,9 +84,10 @@ final class ScriptParameterEditor {
             resetLabel = ("1".equals(defaultValue) || "T".equals(defaultValue)) ? "T" : "F";
         }
         String resetDescription = "Restore default: " + resetLabel;
+        String resetTooltip = resetDescription + constraintTooltip(p);
         out.println("<button type='button' class='param-reset"
                 + (compact ? " param-reset-icon" : "") + "' data-action='reset'"
-                + " title='" + resetDescription + "'"
+                + " title='" + resetTooltip + "'"
                 + " aria-label='" + resetDescription + "'>"
                 + (compact ? "<span aria-hidden='true'>&#8634;</span>" : resetLabel)
                 + "</button></div>");
@@ -96,29 +97,41 @@ final class ScriptParameterEditor {
         out.println("<div class='param-error' role='status'></div></div>");
     }
 
+    /** List all declared constraints, including those not enforced by the browser. */
+    private static String constraintTooltip(Param p) {
+        StringBuilder tooltip = new StringBuilder();
+        if (p.constraints != null && !p.constraints.isEmpty()) {
+            tooltip.append("&#10;Constraints:");
+            for (Object key : p.constraints.keySet()) {
+                tooltip.append("&#10;").append(html(key)).append(": ")
+                        .append(html(p.constraints.get(key)));
+            }
+        }
+        if (p.enums != null && !p.enums.isEmpty()
+                && (p.constraints == null || !p.constraints.containsKey("values"))) {
+            tooltip.append("&#10;Allowed values: ").append(html(p.enums));
+        }
+        return tooltip.toString();
+    }
+
     /** Export constraints for the browser without changing the text control. */
     private static String constraintAttributes(Param p) {
         if (p.constraints == null) {
             return "";
         }
         StringBuilder attrs = new StringBuilder();
-        StringBuilder tooltip = new StringBuilder();
         for (String key : new String[]{"min", "max", "regex"}) {
             Object value = p.constraints.get(key);
             if (value == null || (!"regex".equals(key) && p.type != 'F')) {
                 continue;
             }
             attrs.append(" data-").append(key).append("='").append(html(value)).append("'");
-            tooltip.append(key).append(": ").append(value).append("; ");
         }
         if (p.type == 'F' && attrs.length() > 0) {
             attrs.append(" data-numeric='true'");
             if (p.deft instanceof Integer || p.deft instanceof Long) {
                 attrs.append(" data-integer='true'");
             }
-        }
-        if (tooltip.length() > 0) {
-            attrs.append(" title='").append(html(tooltip)).append("'");
         }
         return attrs.toString();
     }
