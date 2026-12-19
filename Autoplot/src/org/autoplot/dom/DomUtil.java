@@ -1031,10 +1031,11 @@ public class DomUtil {
     /**
      * Return the plot elements that contained within a plot.
      * @param application the dom for a plot.
-     * @param plot the plot containing plot elements.
+     * @param plot the plot containing plot elements.  If null then an empty list is returned.
      * @return the plot elements contained by the plot.
      */
     public static List<PlotElement> getPlotElementsFor( Application application, Plot plot ) {
+        if ( plot==null ) return new ArrayList<>();
         String id = plot.getId();
         List<PlotElement> result = new ArrayList<>();
         for (PlotElement p : application.getPlotElements()) {
@@ -1048,15 +1049,17 @@ public class DomUtil {
     /**
      * Return the plot elements that contained within a plot.
      * @param application the dom for a plot.
-     * @param dsf the data source filter used by one (or more) plot element.
+     * @param dsf the data source filter used by one (or more) plot element.  If null then an empty list is returned.
      * @return the plot elements using the dataSourceFilter.
      */
     public static List<PlotElement> getPlotElementsFor( Application application, DataSourceFilter dsf ) {
+        if ( dsf==null ) return new ArrayList<>();
         String id = dsf.getId();
         return getPlotElementsFor( application, id );
     } 
     
     private static List<PlotElement> getPlotElementsFor( Application application, String id ) {
+        if ( id==null ) return new ArrayList<>();
         List<PlotElement> result = new ArrayList<>();
         for (PlotElement p : application.getPlotElements()) {
             if (p.getDataSourceFilterId().equals(id)) {
