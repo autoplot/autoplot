@@ -110,6 +110,9 @@ public class LayoutPanel extends javax.swing.JPanel {
         canvasLayoutPanel1.addPropertyChangeListener(CanvasLayoutPanel.PROP_COMPONENT, new PropertyChangeListener() {
             @Override
             public void propertyChange(PropertyChangeEvent evt) {
+                if ( updatingSelection ) {
+                    return;
+                }
                 Object o = canvasLayoutPanel1.getComponent();
                 try {
                     updatingSelection= true;
@@ -200,6 +203,7 @@ public class LayoutPanel extends javax.swing.JPanel {
                     return;
                 }
                 try {
+                    updatingSelection= true;
                     if ( e.getSource() instanceof JList ) {
                         JList s= (JList)e.getSource();
                         BindingModel bm= (BindingModel)s.getSelectedValue();
@@ -1779,7 +1783,7 @@ public class LayoutPanel extends javax.swing.JPanel {
             dom.getController().setDataSourceFilter( (DataSourceFilter)s );
             dom.getController().setFocusUri(((DataSourceFilter)s).getUri());
             List<PlotElement> pes= DomUtil.getPlotElementsFor(dom,((DataSourceFilter)s));            
-            if ( pes.size()>0 ) {
+            if ( !pes.isEmpty() ) {
                 if ( !pes.contains( (PlotElement)plotElementListComponent.getSelectedValue() ) ) {
                     dom.getController().setPlotElement(pes.get(0));
                 }
