@@ -273,9 +273,12 @@ public class AppScriptPanelSupport {
             Runnable run= () -> {
                 try {
                     file = DataSetURI.getFile( fsfile, new NullProgressMonitor() );
-                    loadFile(file);
-                    panel.setContext(JythonScriptPanel.CONTEXT_DATA_SOURCE);
-                    panel.setFilename(file.toString());
+                    File lfile= file;
+                    if ( lfile!=null ) {
+                        loadFile(lfile);
+                        panel.setContext(JythonScriptPanel.CONTEXT_DATA_SOURCE);
+                        panel.setFilename(lfile.toString());
+                    }
                 } catch (IOException ex) {
                     logger.log(Level.SEVERE, ex.getMessage(), ex);
                 }
