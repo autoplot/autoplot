@@ -1418,6 +1418,43 @@ public class SimplifyScriptSupport {
         }
     }
     
+    /** Resolve a DOM property chain using declared Java types, never DOM values. */
+    private static Class<?> domExpressionType(exprType expression) {
+        if (expression instanceof Name) {
+            if (!"dom".equals(((Name) expression).id)) {
+                return null;
+            }
+            try {
+                return Class.forName("org.autoplot.dom.Application", false,
+                        SimplifyScriptSupport.class.getClassLoader());
+            } catch (ClassNotFoundException | LinkageError | SecurityException ex) {
+                return null;
+            }
+        }
+        if (expression instanceof Subscript) {
+            Class<?> receiver = domExpressionType(((Subscript) expression).value);
+            return receiver != null && receiver.isArray() ? receiver.getComponentType() : null;
+        }
+        if (expression instanceof Attribute) {
+            Attribute attribute = (Attribute) expression;
+            Class<?> receiver = domExpressionType(attribute.value);
+            if (receiver == null) {
+                return null;
+            }
+            try {
+                for (java.beans.PropertyDescriptor property : java.beans.Introspector.getBeanInfo(
+                        receiver, java.beans.Introspector.IGNORE_ALL_BEANINFO).getPropertyDescriptors()) {
+                    if (attribute.attr.equals(property.getName()) && property.getReadMethod() != null) {
+                        return property.getReadMethod().getReturnType();
+                    }
+                }
+            } catch (java.beans.IntrospectionException | LinkageError | SecurityException ex) {
+                return null;
+            }
+        }
+        return null;
+    }
+
     /**
      * if we recognize the function that is called, then go ahead and keep track of the type. This is a quick and cheesy
      * implementation that just looks for a few names. For example,<ul>
@@ -1437,6 +1474,15 @@ public class SimplifyScriptSupport {
             exprType et = (exprType) target;
             if (et instanceof Name) {
                 String id = ((Name) target).id;
+                if (a.value instanceof Attribute || a.value instanceof Subscript) {
+                    Class<?> type = domExpressionType(a.value);
+                    if (type != null && !type.isArray() && !type.isPrimitive()
+                            && type.getEnclosingClass() == null && type.getPackage() != null
+                            && java.lang.reflect.Modifier.isPublic(type.getModifiers())) {
+                        return "from " + type.getPackage().getName() + " import "
+                                + type.getSimpleName() + " as " + id + JythonCompletionTask.__CLASSTYPE;
+                    }
+                }
                 if (a.value instanceof Call) {
                     Call c = (Call) a.value;
                     return maybeIdentifyReturnType(id, c, importedNames);
