@@ -62,6 +62,7 @@ import org.python.util.PythonInterpreter;
 import org.autoplot.datasource.AutoplotSettings;
 import org.autoplot.datasource.DataSetURI;
 import org.autoplot.datasource.URISplit;
+import org.das2.qds.ops.Ops;
 import org.das2.util.StringTools;
 import org.python.core.PyTuple;
 import org.python.core.PyXRange;
@@ -1189,6 +1190,8 @@ public class JythonUtil {
             org.python.parser.ast.Expr exp= (org.python.parser.ast.Expr)o;
             if ( exp.value instanceof org.python.parser.ast.Str ) {
                 return true;
+            } else if ( exp.value instanceof org.python.parser.ast.Call ) {
+                return simplifyScriptToGetParamsCanResolve( exp.value, variableNames );
             }
         }
         logger.log(Level.FINEST, "not okay to simplify: {0}", o);
@@ -1911,6 +1914,15 @@ public class JythonUtil {
                     constraints.put("stringType", stringType);
                 }
                 
+                PyObject x= pyDict.get( new PyString("min"), Py.None );
+                if ( x!=Py.None ) {
+                    constraints.put("min", x);
+                }
+
+                x=  pyDict.get( new PyString("max"), Py.None );
+                if ( x!=Py.None ) {
+                    constraints.put("max", x);
+                }
                                 
                 p.constraints = constraints;
             }

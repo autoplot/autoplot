@@ -250,47 +250,75 @@ public class SimplifyScriptSupport {
      * @return the string or null.
      */    
     public static String tryResolveStringNode( Module n, int row, int column, Map<String,Object> env ) {
-        stmtType thet=null;
-        for ( stmtType t : n.body ) {
-            if ( t.beginLine>=row ) {
-                thet= t;
-                break;
-            }
-            if ( t instanceof Assign ) {
-                Assign a= (Assign)t;
-                if ( a.targets.length==1 && a.targets[0] instanceof Name ) {
-                    if ( a.value instanceof Str ) {
-                        env.put( ((Name)a.targets[0]).id, ((Str)a.value).s );
-                    } else if ( a.value instanceof BinOp ) {
-                        String s= tryResolveStringNode( a.value, a.beginLine, a.beginColumn, env );
-                        if ( s!=null ) {
-                            env.put( ((Name)a.targets[0]).id, s );
-                        }
-                    } else if ( a.value instanceof Call ) {
-                        Call c= (Call)a.value;
-                        if ( c.func instanceof Name && ((Name)c.func).id.equals("getParam") ) {
-                            String s= tryResolveStringNode( a.value, a.beginLine, a.beginColumn, env );
-                            if ( s!=null ) {
-                                env.put( ((Name)a.targets[0]).id, s );
-                            }
-                        }
+        return resolveStringBlock(n.body, row, column, env, Integer.MAX_VALUE, 0);
+    }
+
+    /** Follow only the lexical suite containing the caret; never execute a test or loop. */
+    private static String resolveStringBlock(stmtType[] body, int row, int column,
+            Map<String,Object> env, int end, int depth) {
+        if (body == null || depth > 64) return null;
+        for (int i = 0; i < body.length; i++) {
+            stmtType t = body[i];
+            int next = i + 1 < body.length ? body[i+1].beginLine : end;
+            if (t.beginLine > row) return null;
+            if (t.beginLine == row) {
+                exprType value = t instanceof Assign ? ((Assign)t).value
+                        : t instanceof Expr ? ((Expr)t).value : null;
+                if (value instanceof Call) {
+                    Call c = (Call)value;
+                    if (c.args.length > 0 && c.func instanceof Name
+                            && ((Name)c.func).id.equals("getDataSet")) {
+                        return tryResolveStringNode(c.args[0], row, column, env);
                     }
                 }
+                return null;
             }
-        }
-        // find the node within thet containing the carot.
-        if ( thet instanceof Assign ) {
-            exprType t= ((Assign)thet).value;
-            if ( t instanceof Call ) {
-                Call c= (Call)t;
-                if ( c.func instanceof Name && ((Name)c.func).id.equals("getDataSet") ) {
-                    return tryResolveStringNode( c.args[0], row, column, env );
+            if (t instanceof Assign) {
+                Assign a = (Assign)t;
+                String value = tryResolveStringNode(a.value, a.value.beginLine, a.value.beginColumn, env);
+                for (exprType target : a.targets) {
+                    if (target instanceof Name) {
+                        String name = ((Name)target).id;
+                        if (value == null) env.remove(name); else env.put(name, value);
+                    }
                 }
+            } else if (row < next) {
+                java.util.List<stmtType[]> suites = new java.util.ArrayList<>();
+                if (t instanceof If) {
+                    suites.add(((If)t).body); suites.add(((If)t).orelse);
+                } else if (t instanceof org.python.parser.ast.For) {
+                    suites.add(((org.python.parser.ast.For)t).body);
+                    suites.add(((org.python.parser.ast.For)t).orelse);
+                } else if (t instanceof org.python.parser.ast.While) {
+                    suites.add(((org.python.parser.ast.While)t).body);
+                    suites.add(((org.python.parser.ast.While)t).orelse);
+                } else if (t instanceof org.python.parser.ast.FunctionDef) {
+                    suites.add(((org.python.parser.ast.FunctionDef)t).body);
+                } else if (t instanceof org.python.parser.ast.ClassDef) {
+                    suites.add(((org.python.parser.ast.ClassDef)t).body);
+                } else if (t instanceof org.python.parser.ast.TryExcept) {
+                    org.python.parser.ast.TryExcept tr = (org.python.parser.ast.TryExcept)t;
+                    suites.add(tr.body);
+                    for (org.python.parser.ast.excepthandlerType h : tr.handlers) suites.add(h.body);
+                    suites.add(tr.orelse);
+                } else if (t instanceof org.python.parser.ast.TryFinally) {
+                    suites.add(((org.python.parser.ast.TryFinally)t).body);
+                    suites.add(((org.python.parser.ast.TryFinally)t).finalbody);
+                }
+                stmtType[] selected = null;
+                for (stmtType[] suite : suites) {
+                    if (suite != null && suite.length > 0 && suite[0].beginLine <= row
+                            && (selected == null || suite[0].beginLine > selected[0].beginLine)) {
+                        selected = suite;
+                    }
+                }
+                if (selected != null) return resolveStringBlock(selected, row, column,
+                        new LinkedHashMap<>(env), next, depth + 1);
             }
         }
         return null;
     }
-    
+
     /**
      * Remove parts of the script which are expensive so that the script can be run and completions offered. TODO: What is the
      * difference between this and simplifyScriptToCompletions?
@@ -350,6 +378,58 @@ public class SimplifyScriptSupport {
      * @see JythonUtil#simplifyScriptToGetParams(java.lang.String, boolean)
      */
     public static String simplifyScriptToCompletions(String script) throws PySyntaxError {
+        if (Boolean.getBoolean("autoplot.staticCompletions")) {
+            return simplifyScriptToCompletionsStatic(script, script.length(), script);
+        }
+        return simplifyScriptToCompletionsLegacy(script);
+    }
+
+    /** Use the complete source for inference, but execute only the legacy safe prefix.
+     * The generated type inventory is deliberately inspectable Python source.
+     */
+    public static String simplifyScriptToCompletionsStatic(String source, int caret,
+            String legacyPrefix) {
+        String base = simplifyScriptToCompletionsLegacy(legacyPrefix);
+        try {
+            org.das2.jythoncompletion.StaticCompletionSource repaired =
+                    org.das2.jythoncompletion.StaticCompletionSource.prepare(source, caret);
+            int line = repaired.line;
+            String prepared = repaired.source;
+            Map<String, Class<?>> names = StaticCodeAnalysis.getLocalCompletionNames(prepared, line, 1, true);
+            // Remove legacy type hints for every name the static analyzer sees,
+            // including unknown types. Keep other legacy setup for now.
+            StringBuilder filtered = new StringBuilder();
+            for (String text : base.split("\\n", -1)) {
+                Matcher hint = Pattern.compile("^\\s*([A-Za-z_][A-Za-z0-9_]*)__CLASSTYPE\\s*=.*$").matcher(text);
+                if (hint.matches() && names.containsKey(hint.group(1))) {
+                    int leading = text.indexOf(hint.group(1));
+                    filtered.append(text.substring(0, leading)).append("pass # superseded legacy type hint\n");
+                } else filtered.append(text).append('\n');
+            }
+            StringBuilder out = filtered.append("\n# Static completion types at line ").append(line).append('\n');
+            for (Map.Entry<String, Class<?>> entry : names.entrySet()) {
+                Class<?> type = entry.getValue();
+                String name = entry.getKey();
+                out.append("# ").append(name).append("__CLASSTYPE = ")
+                        .append(type == null ? "unknown" : type.getName()).append('\n');
+                if (type == null || type.isArray() || type.isPrimitive()
+                        || type.getEnclosingClass() != null || type.getPackage() == null
+                        || !java.lang.reflect.Modifier.isPublic(type.getModifiers())
+                        || type.getName().startsWith("org.python.")
+                        || !name.matches("[A-Za-z_][A-Za-z0-9_]*")) continue;
+                // Import only the class, never construct an instance or evaluate user code.
+                out.append("try:\n    from ").append(type.getPackage().getName())
+                        .append(" import ").append(type.getSimpleName()).append(" as ")
+                        .append(name).append("__CLASSTYPE\nexcept ImportError:\n    pass\n");
+            }
+            return out.toString();
+        } catch (RuntimeException | LinkageError ex) {
+            logger.log(Level.FINE, "Static simplification unavailable", ex);
+            return base + "\n# Static completion inference unavailable\n";
+        }
+    }
+
+    public static String simplifyScriptToCompletionsLegacy(String script) throws PySyntaxError {
 
         if (script.trim().length() == 0) {
             return script;
