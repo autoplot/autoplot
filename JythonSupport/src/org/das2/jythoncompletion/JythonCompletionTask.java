@@ -145,24 +145,24 @@ public class JythonCompletionTask implements CompletionTask {
         try {
             JythonCompletionProvider.getInstance().setMessage("busy: getting completions");
             //HERE is a nice place for a breakpoint
-            CompletionContext cc = null;
-            if (Boolean.getBoolean("autoplot.staticCompletions")) {
-                int caret = editor.getCaretPosition();
-                int row = Utilities.getRowStart(editor, caret);
-                String before = editor.getText(row, caret - row);
-                String[] expression = StaticCompletionSource.expressionPrefix(before);
-                if (expression != null && expression[0] != null) {
-                    cc = new CompletionContext(CompletionContext.METHOD_NAME, expression[0], expression[1]);
-                } else if (expression != null) {
+                CompletionContext cc = null;
+                if (Boolean.getBoolean("autoplot.staticCompletions")) {
+                    int caret = editor.getCaretPosition();
+                    int row = Utilities.getRowStart(editor, caret);
+                    String before = editor.getText(row, caret - row);
+                    String[] expression = StaticCompletionSource.expressionPrefix(before);
+                    if (expression != null && expression[0] != null) {
+                        cc = new CompletionContext(CompletionContext.METHOD_NAME, expression[0], expression[1]);
+                    } else if (expression != null) {
                     // Keep specialized legacy contexts, but never require one for a local name.
-                    cc = CompletionSupport.getCompletionContext(editor);
-                    if (cc == null || cc.contextType == CompletionContext.DEFAULT_NAME) {
-                        cc = new CompletionContext(CompletionContext.DEFAULT_NAME, "", expression[1]);
+                        cc = CompletionSupport.getCompletionContext(editor);
+                        if (cc == null || cc.contextType == CompletionContext.DEFAULT_NAME) {
+                            cc = new CompletionContext(CompletionContext.DEFAULT_NAME, "", expression[1]);
+                        }
                     }
                 }
-            }
-            if (cc == null) cc = CompletionSupport.getCompletionContext(editor);
-            staticTrace("context=" + cc);
+                if (cc == null) cc = CompletionSupport.getCompletionContext(editor);
+                staticTrace("context=" + cc);
             if (cc == null) {
                 logger.fine("no completion context");
             } else {
@@ -304,76 +304,76 @@ public class JythonCompletionTask implements CompletionTask {
     }
 
     private int queryMethodsStatic(CompletionContext cc, CompletionResultSet rs)
-            throws BadLocationException {
-        int caret = editor.getCaretPosition();
-        String source = editor.getText(0, caret);
-        List<StaticMemberCompletion.Candidate> candidates;
-        try {
-            StaticCompletionSource prepared = StaticCompletionSource.prepare(editor.getText(), caret);
-            if (prepared == null) return 0;
-            Class<?> type = null;
-            // When editing an existing valid statement, preserve its AST and all call evidence.
+        throws BadLocationException {
+            int caret = editor.getCaretPosition();
+            String source = editor.getText(0, caret);
+            List<StaticMemberCompletion.Candidate> candidates;
             try {
-                type = org.autoplot.jythonsupport.StaticCodeAnalysis.getInferredInstanceType(
-                        editor.getText(), cc.contextString, prepared.line, 1, true);
-                staticTrace("original source type=" + type);
-            } catch (RuntimeException ex) {
-                staticTrace("original source query failed: " + ex);
-            }
-            if (type == null) {
-                staticTrace("prepared source:\n" + prepared.source);
-                type = org.autoplot.jythonsupport.StaticCodeAnalysis.getInferredInstanceType(
-                        prepared.source, cc.contextString, prepared.line, 1, true);
-            }
-            staticTrace("receiver=" + cc.contextString + " prefix=" + cc.completable
-                    + " line=" + prepared.line + " type=" + type);
-            if (type == org.python.core.PyDictionary.class) {
-                PyObject dictionary = new org.python.core.PyDictionary();
-                PyList members = (PyList) dictionary.__dir__();
-                int count = 0;
-                for (String name : reduceGetterSetters(dictionary, members, true)) {
-                    if (!name.startsWith(cc.completable)) continue;
-                    PyObject member = dictionary.__findattr__(name);
-                    if (member == null) continue;
-                    rs.addItem(new DefaultCompletionItem(name, cc.completable.length(),
-                            name, name, null, JAVAMETHOD_SORT, null));
-                    count++;
+                StaticCompletionSource prepared = StaticCompletionSource.prepare(editor.getText(), caret);
+                if (prepared == null) return 0;
+                Class<?> type = null;
+            // When editing an existing valid statement, preserve its AST and all call evidence.
+                try {
+                    type = org.autoplot.jythonsupport.StaticCodeAnalysis.getInferredInstanceType(
+                            editor.getText(), cc.contextString, prepared.line, 1, true);
+                    staticTrace("original source type=" + type);
+                } catch (RuntimeException ex) {
+                    staticTrace("original source query failed: " + ex);
                 }
-                return count;
-            }
+                if (type == null) {
+                    staticTrace("prepared source:\n" + prepared.source);
+                    type = org.autoplot.jythonsupport.StaticCodeAnalysis.getInferredInstanceType(
+                            prepared.source, cc.contextString, prepared.line, 1, true);
+                }
+                staticTrace("receiver=" + cc.contextString + " prefix=" + cc.completable
+                        + " line=" + prepared.line + " type=" + type);
+                if (type == org.python.core.PyDictionary.class) {
+                    PyObject dictionary = new org.python.core.PyDictionary();
+                    PyList members = (PyList) dictionary.__dir__();
+                    int count = 0;
+                    for (String name : reduceGetterSetters(dictionary, members, true)) {
+                        if (!name.startsWith(cc.completable)) continue;
+                        PyObject member = dictionary.__findattr__(name);
+                        if (member == null) continue;
+                        rs.addItem(new DefaultCompletionItem(name, cc.completable.length(),
+                                    name, name, null, JAVAMETHOD_SORT, null));
+                        count++;
+                    }
+                    return count;
+                }
             // Native Python types and arrays have Jython-specific members.
-            if (type == null || type.isArray() || type.isPrimitive()
-                    || type.getName().startsWith("org.python.")
-                    || type.getName().startsWith("java.lang.")) return 0;
-            candidates = StaticMemberCompletion.complete(type, cc.completable);
-            for (StaticMemberCompletion.Candidate candidate : candidates)
-                staticTrace("candidate=" + candidate.name);
-        } catch (RuntimeException | LinkageError ex) {
-            logger.log(Level.FINE, "Static completion unavailable; using legacy", ex);
-            if (Boolean.getBoolean("autoplot.staticCompletions.trace")) ex.printStackTrace(System.err);
-            return 0;
-        }
-        for (StaticMemberCompletion.Candidate c : candidates) {
-            String args = "", label = c.name, signature;
-            ImageIcon icon;
-            if (c.method != null) {
-                signature = methodSignature(c.method);
-                icon = getIconFor(c.method);
-                if (c.property) {
-                    label += " <i>(" + c.method.getReturnType().getCanonicalName() + ")</i>";
-                } else {
-                    args = methodArgs(c.method);
-                    label += args;
-                }
-            } else {
-                signature = fieldSignature(c.field);
-                icon = getIconFor(c.field);
+                if (type == null || type.isArray() || type.isPrimitive()
+                        || type.getName().startsWith("org.python.")
+                        || type.getName().startsWith("java.lang.")) return 0;
+                candidates = StaticMemberCompletion.complete(type, cc.completable);
+                for (StaticMemberCompletion.Candidate candidate : candidates)
+                    staticTrace("candidate=" + candidate.name);
+            } catch (RuntimeException | LinkageError ex) {
+                logger.log(Level.FINE, "Static completion unavailable; using legacy", ex);
+                if (Boolean.getBoolean("autoplot.staticCompletions.trace")) ex.printStackTrace(System.err);
+                return 0;
             }
-            rs.addItem(new DefaultCompletionItem(c.name, cc.completable.length(),
-                    c.name + args, label, getLinkForJavaSignature(signature), JAVAMETHOD_SORT, icon));
+            for (StaticMemberCompletion.Candidate c : candidates) {
+                String args = "", label = c.name, signature;
+                ImageIcon icon;
+                if (c.method != null) {
+                    signature = methodSignature(c.method);
+                    icon = getIconFor(c.method);
+                    if (c.property) {
+                        label += " <i>(" + c.method.getReturnType().getCanonicalName() + ")</i>";
+                    } else {
+                        args = methodArgs(c.method);
+                        label += args;
+                    }
+                } else {
+                    signature = fieldSignature(c.field);
+                    icon = getIconFor(c.field);
+                }
+                rs.addItem(new DefaultCompletionItem(c.name, cc.completable.length(),
+                            c.name + args, label, getLinkForJavaSignature(signature), JAVAMETHOD_SORT, icon));
+            }
+            return candidates.size();
         }
-        return candidates.size();
-    }
 
     private int queryMethods(CompletionContext cc, CompletionResultSet rs) throws BadLocationException {
         if (Boolean.getBoolean("autoplot.staticCompletions")) {
@@ -1037,7 +1037,7 @@ public class JythonCompletionTask implements CompletionTask {
             String name = e.getKey();
             String label = name + (e.getValue() == null ? "" : " <i>(" + e.getValue().getSimpleName() + ")</i>");
             if (rs != null) rs.addItem(new DefaultCompletionItem(name, cc.completable.length(),
-                    name, label, null, LOCALVAR_SORT, LOCALVARICON));
+                        name, label, null, LOCALVAR_SORT, LOCALVARICON));
         }
         return names;
     }
@@ -1056,7 +1056,7 @@ public class JythonCompletionTask implements CompletionTask {
     private int queryNames(CompletionContext cc, CompletionResultSet rs) throws BadLocationException {
         logger.fine("queryNames");
         Map<String, Class<?>> staticNames = queryFunctionLocals(cc, rs);
-        int count=staticNames.size();
+        int count = staticNames.size();
         String[] keywords = new String[]{ "def", "elif", "except", "from", "for", "finally", "import", "while", "print", "raise"}; //TODO: not complete
         for (String kw : keywords) {
             if (kw.startsWith(cc.completable)) {
@@ -1105,7 +1105,7 @@ public class JythonCompletionTask implements CompletionTask {
                 + "The error is shown below, and the simplified script can be reveiwed using "
                 + "Actions&rarr;Developer&rarr;\"Show Simplified Script used for Completions.\"</p><br><hr><code>"+ex.toString()+"</code>";
             if ( rs!=null ) rs.addItem( new MessageCompletionItem("Eval error in code before current position", message));
-            int nlocal=  addLegacyNames(interp, cc, rs, staticNames);
+            int nlocal = addLegacyNames(interp, cc, rs, staticNames);
             int nimportable;
             if ( cc.completable.length()>0 ) {
                 nimportable= getImportableCompletions( eval, cc, rs );
@@ -1119,7 +1119,7 @@ public class JythonCompletionTask implements CompletionTask {
             return count;
         }
         
-        int nlocal=  addLegacyNames(interp, cc, rs, staticNames);
+        int nlocal = addLegacyNames(interp, cc, rs, staticNames);
         int nimportable;
         if ( cc.completable.length()>0 ) {
             nimportable= getImportableCompletions( eval, cc, rs );

@@ -18,7 +18,10 @@ public final class StaticMemberCompletion {
         public final Field field;
         public final boolean property;
         Candidate(String name, Method method, Field field, boolean property) {
-            this.name=name; this.method=method; this.field=field; this.property=property;
+            this.name = name;
+            this.method = method;
+            this.field = field;
+            this.property = property;
         }
     }
 
@@ -39,7 +42,8 @@ public final class StaticMemberCompletion {
                 }
                 // Preserve explicit getter/setter completion when explicitly typed.
                 if (write != null && !prefix.startsWith("get") && !prefix.startsWith("set") && !prefix.startsWith("is")) {
-                    hidden.add(read); hidden.add(write);
+                    hidden.add(read);
+                    hidden.add(write);
                 }
             }
         } catch (IntrospectionException ex) {

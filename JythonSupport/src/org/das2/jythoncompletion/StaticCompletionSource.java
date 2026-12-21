@@ -6,7 +6,8 @@ public final class StaticCompletionSource {
     public final String source;
     public final int line;
     private StaticCompletionSource(String source, int line) {
-        this.source = source; this.line = line;
+        this.source = source;
+        this.line = line;
     }
     /** Receiver (or null) and identifier prefix, outside strings and comments. */
     public static String[] expressionPrefix(String before) {
@@ -14,7 +15,10 @@ public final class StaticCompletionSource {
         boolean escaped = false;
         for (int i = 0; i < before.length(); i++) {
             char c = before.charAt(i);
-            if (escaped) { escaped = false; continue; }
+            if (escaped) {
+                escaped = false;
+                continue;
+            }
             if (quote != 0) {
                 if (c == '\\') escaped = true;
                 else if (c == quote) quote = 0;
@@ -41,15 +45,31 @@ public final class StaticCompletionSource {
                 boolean continuation = escaped && !comment;
                 if (end >= caret && depth <= 0 && !continuation && quote == 0) break;
                 padding.append('\n');
-                comment = false; escaped = false;
+                comment = false;
+                escaped = false;
                 continue;
             }
             if (comment) continue;
-            if (escaped) { escaped = false; continue; }
-            if (c == '\\') { escaped = true; continue; }
-            if (quote != 0) { if (c == quote) quote = 0; continue; }
-            if (c == '\'' || c == '"') { quote = c; continue; }
-            if (c == '#') { comment = true; continue; }
+            if (escaped) {
+                escaped = false;
+                continue;
+            }
+            if (c == '\\') {
+                escaped = true;
+                continue;
+            }
+            if (quote != 0) {
+                if (c == quote) quote = 0;
+                continue;
+            }
+            if (c == '\'' || c == '"') {
+                quote = c;
+                continue;
+            }
+            if (c == '#') {
+                comment = true;
+                continue;
+            }
             if (c == '(' || c == '[' || c == '{') depth++;
             if (c == ')' || c == ']' || c == '}') depth--;
         }

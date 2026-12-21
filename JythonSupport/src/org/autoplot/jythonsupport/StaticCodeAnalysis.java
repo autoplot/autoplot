@@ -317,9 +317,9 @@ public class StaticCodeAnalysis {
             ValueKind kind = kindOf(n.value);
             JavaValue javaValue = javaValue(n.value);
             // Do not track entries through aliases or escaping containers.
-            if (n.value instanceof Name || n.value instanceof Attribute
-                    || n.value instanceof Tuple || n.value instanceof org.python.parser.ast.List)
-                flow.dictionaryEntries.clear();
+                if (n.value instanceof Name || n.value instanceof Attribute
+                        || n.value instanceof Tuple || n.value instanceof org.python.parser.ast.List)
+                    flow.dictionaryEntries.clear();
             for (exprType t : n.targets) {
                 if (t instanceof Name && javaValue != null) {
                     Name name = (Name) t;
@@ -335,37 +335,38 @@ public class StaticCodeAnalysis {
                     }
                 }
                 target(t, false);
-                if (t instanceof Subscript) {
-                    Subscript sub = (Subscript)t;
-                    String key = stringIndex(sub);
-                    if (sub.value instanceof Name && key != null) {
-                        String owner = ((Name)sub.value).id;
-                        Map<String, JavaValue> entries = flow.dictionaryEntries.get(owner);
-                        if (entries != null) {
-                            if (javaValue == null) entries.remove(key);
-                            else entries.put(key, javaValue);
-                        }
-                    } else flow.dictionaryEntries.clear();
-                }
+                    if (t instanceof Subscript) {
+                        Subscript sub = (Subscript)t;
+                        String key = stringIndex(sub);
+                        if (sub.value instanceof Name && key != null) {
+                            String owner = ((Name)sub.value).id;
+                            Map<String, JavaValue> entries = flow.dictionaryEntries.get(owner);
+                            if (entries != null) {
+                                if (javaValue == null) entries.remove(key);
+                                else entries.put(key, javaValue);
+                            }
+                        } else flow.dictionaryEntries.clear();
+                    }
                 if (t instanceof Name && javaValue != null) {
                     flow.javaValues.put(((Name) t).id, javaValue);
-                    if (javaValue.type == PyDictionary.class && n.targets.length == 1
-                            && (n.value instanceof Dict || (n.value instanceof Call
-                            && ((Call)n.value).func instanceof Name
-                            && "dict".equals(((Name)((Call)n.value).func).id)))) {
-                        Map<String, JavaValue> entries = new HashMap<>();
-                        if (n.value instanceof Dict) {
-                            Dict d = (Dict)n.value;
-                            for (int i = 0; i < d.keys.length; i++) {
-                                if (d.keys[i] instanceof Str) {
-                                    String key = ((Str)d.keys[i]).s;
-                                    JavaValue v = javaValue(d.values[i]);
-                                    if (v != null) entries.put(key, v); else entries.remove(key);
-                                } else entries.clear();
+                        if (javaValue.type == PyDictionary.class && n.targets.length == 1
+                                && (n.value instanceof Dict || (n.value instanceof Call
+                                        && ((Call)n.value).func instanceof Name
+                                        && "dict".equals(((Name)((Call)n.value).func).id)))) {
+                            Map<String, JavaValue> entries = new HashMap<>();
+                            if (n.value instanceof Dict) {
+                                Dict d = (Dict)n.value;
+                                for (int i = 0; i < d.keys.length; i++) {
+                                    if (d.keys[i] instanceof Str) {
+                                        String key = ((Str)d.keys[i]).s;
+                                        JavaValue v = javaValue(d.values[i]);
+                                        if (v != null) entries.put(key, v);
+                                        else entries.remove(key);
+                                    } else entries.clear();
+                                }
                             }
+                            flow.dictionaryEntries.put(((Name)t).id, entries);
                         }
-                        flow.dictionaryEntries.put(((Name)t).id, entries);
-                    }
                 }
                 if (t instanceof Name && kind != ValueKind.UNKNOWN) {
                     flow.kinds.put(((Name) t).id, kind);
@@ -379,7 +380,7 @@ public class StaticCodeAnalysis {
             else walk(n.target);
             walk(n.value);
             target(n.target, false);
-            flow.dictionaryEntries.clear();
+                flow.dictionaryEntries.clear();
             return null;
         }
         /** Resolve only stable, known values. Unknown Java objects are not guessed. */
@@ -413,25 +414,25 @@ public class StaticCodeAnalysis {
 
         @Override
         public Object visitCall(Call n) throws Exception {
-            if (collectCalls && (!scope.function || collectNestedCalls) && !flow.dynamic && flow.reachable
-                    && n.func instanceof Name) {
-                FunctionDef def = flow.signatures.get(((Name) n.func).id);
-                if (def != null) {
-                    JavaValue[] types = new JavaValue[def.args.args.length];
-                    if (n.starargs == null && n.kwargs == null && !invalidArguments(n, def.args)) {
-                        for (int i = 0; i < Math.min(types.length, n.args.length); i++)
-                            types[i] = javaValue(n.args[i]);
-                        for (keywordType kw : n.keywords)
-                            for (int i = 0; i < types.length; i++)
-                                if (def.args.args[i] instanceof Name && kw.arg.equals(((Name) def.args.args[i]).id))
-                                    types[i] = javaValue(kw.value);
+                if (collectCalls && (!scope.function || collectNestedCalls) && !flow.dynamic && flow.reachable
+                        && n.func instanceof Name) {
+                    FunctionDef def = flow.signatures.get(((Name) n.func).id);
+                    if (def != null) {
+                        JavaValue[] types = new JavaValue[def.args.args.length];
+                        if (n.starargs == null && n.kwargs == null && !invalidArguments(n, def.args)) {
+                            for (int i = 0; i < Math.min(types.length, n.args.length); i++)
+                                types[i] = javaValue(n.args[i]);
+                            for (keywordType kw : n.keywords)
+                                for (int i = 0; i < types.length; i++)
+                                    if (def.args.args[i] instanceof Name && kw.arg.equals(((Name) def.args.args[i]).id))
+                                        types[i] = javaValue(kw.value);
+                        }
+                        JavaValue[] previous = callTypes.get(def);
+                        if (previous == null) callTypes.put(def, types);
+                        else for (int i = 0; i < types.length; i++)
+                            if (!Objects.equals(previous[i], types[i])) previous[i] = null;
                     }
-                    JavaValue[] previous = callTypes.get(def);
-                    if (previous == null) callTypes.put(def, types);
-                    else for (int i = 0; i < types.length; i++)
-                        if (!Objects.equals(previous[i], types[i])) previous[i] = null;
                 }
-            }
             checkJavaCall(n);
             FunctionDef definition = signature(n.func);
             if (flow.reachable && definition != null && invalidArguments(n, definition.args)) {
@@ -442,7 +443,7 @@ public class StaticCodeAnalysis {
                 result.nonCallable.add(n);
             }
             n.traverse(this);
-            flow.dictionaryEntries.clear(); // calls may mutate or retain aliases
+                flow.dictionaryEntries.clear(); // calls may mutate or retain aliases
             if (n.func instanceof Name && "execfile".equals(((Name) n.func).id)
                     && unshadowed("execfile")) flow.externalNamespace = true;
             return null;
@@ -457,7 +458,7 @@ public class StaticCodeAnalysis {
                 if (!result.invalidOperations.contains(n)) result.invalidOperations.add(n);
             }
             n.traverse(this);
-            if (n.ctx == Name.Del) flow.dictionaryEntries.clear();
+                if (n.ctx == Name.Del) flow.dictionaryEntries.clear();
             return null;
         }
 
@@ -916,7 +917,7 @@ public class StaticCodeAnalysis {
                     result.unreachable.add(node);
                     break;
                 }
-                if ((query != null || queryLocalNames) && node instanceof stmtType && (node.beginLine > queryLine
+                    if ((query != null || queryLocalNames) && node instanceof stmtType && (node.beginLine > queryLine
                         || (node.beginLine == queryLine && node.beginColumn >= queryColumn))) {
                     captureQuery();
                 }
@@ -1096,7 +1097,7 @@ public class StaticCodeAnalysis {
                 if (value.type == String.class) return instanceType(String.class);
             }
             exprType[] elements = iter instanceof Tuple ? ((Tuple) iter).elts
-                    : iter instanceof org.python.parser.ast.List ? ((org.python.parser.ast.List) iter).elts : null;
+                : iter instanceof org.python.parser.ast.List ? ((org.python.parser.ast.List) iter).elts : null;
             if (elements != null && elements.length > 0) {
                 JavaValue first = javaValue(elements[0]);
                 if (first == null || first.classReference) return null;
@@ -1122,16 +1123,16 @@ public class StaticCodeAnalysis {
             boolean guaranteed = nonempty(n.iter) && !hasEarlyExit(n.body);
             protectReaching();
             complexDepth++;
-            JavaValue element = (collectCalls || query != null || queryLocalNames) ? iteratorElement(n.iter) : null;
+                JavaValue element = (collectCalls || query != null || queryLocalNames) ? iteratorElement(n.iter) : null;
             target(n.target, false);
-            if (element != null && n.target instanceof Name) {
-                flow.javaValues.put(((Name) n.target).id, element);
-            }
+                if (element != null && n.target instanceof Name) {
+                    flow.javaValues.put(((Name) n.target).id, element);
+                }
             walk(n.body);
             complexDepth--;
             // Unknown iterators may be empty; proven nonempty iterators need no zero-trip path.
             if (!guaranteed) flow = Flow.merge(start, flow);
-            if (!collectCalls) flow.signatures.clear();
+                if (!collectCalls) flow.signatures.clear();
             flow.javaValues.clear();
             flow.kinds.clear(); // Loop-carried types are not yet solved to a fixed point.
             walk(n.orelse);
@@ -1146,7 +1147,7 @@ public class StaticCodeAnalysis {
             walk(n.body);
             complexDepth--;
             flow = Flow.merge(start, flow);
-            if (!collectCalls) flow.signatures.clear();
+                if (!collectCalls) flow.signatures.clear();
             flow.javaValues.clear();
             flow.kinds.clear();
             walk(n.orelse);
@@ -1180,7 +1181,7 @@ public class StaticCodeAnalysis {
                 modified.walk(n.body);
                 for (String name : modified.names) {
                     flow.javaValues.remove(name);
-                    flow.dictionaryEntries.remove(name);
+                        flow.dictionaryEntries.remove(name);
                     flow.kinds.remove(name);
                     flow.nonCallable.remove(name);
                     flow.signatures.remove(name);
@@ -1225,10 +1226,10 @@ public class StaticCodeAnalysis {
                 else {
                     String name = imported(a, true);
                     bind(name, a, false);
-                    if ("math".equals(n.module) && (query != null || queryLocalNames || collectCalls)) {
-                        Class<?> resultType = mathReturnType(a.name);
-                        if (resultType != null) flow.importedReturns.put(name, resultType);
-                    }
+                        if ("math".equals(n.module) && (query != null || queryLocalNames || collectCalls)) {
+                            Class<?> resultType = mathReturnType(a.name);
+                            if (resultType != null) flow.importedReturns.put(name, resultType);
+                        }
                     Class<?> type = loadClass(n.module + "." + a.name);
                     if (type != null) flow.javaValues.put(name, new JavaValue(type, true));
                 }
@@ -1286,7 +1287,7 @@ public class StaticCodeAnalysis {
             if (args != null) {
                 for (exprType a : args.args) target(a, false);
                 JavaValue[] hints = completionFunction == null || completionFunction.args != args
-                        ? null : (collectCalls ? seedTypes : callTypes).get(completionFunction);
+                    ? null : (collectCalls ? seedTypes : callTypes).get(completionFunction);
                 if (hints != null) for (int i = 0; i < hints.length; i++)
                     if (hints[i] != null && args.args[i] instanceof Name)
                         flow.javaValues.put(((Name) args.args[i]).id, hints[i]);
@@ -1312,11 +1313,11 @@ public class StaticCodeAnalysis {
             bind(n.name,null,false);
             flow.kinds.put(n.name, ValueKind.FUNCTION);
             flow.signatures.put(n.name, n);
-            if (collectCalls && !collectNestedCalls) return null;
-            FunctionDef previous = completionFunction;
-            completionFunction = n;
+                if (collectCalls && !collectNestedCalls) return null;
+                FunctionDef previous = completionFunction;
+                completionFunction = n;
             nested(n.args,n.body,null,true);
-            completionFunction = previous;
+                completionFunction = previous;
             return null;
         }
         @Override
@@ -1347,7 +1348,9 @@ public class StaticCodeAnalysis {
                             if (agreed[i] != types[i]) agreed[i] = null;
                     }
                 }
-            } catch (LinkageError | SecurityException ex) { return; }
+            } catch (LinkageError | SecurityException ex) {
+                return;
+            }
             if (agreed != null) for (int i = 0; i < agreed.length; i++) {
                 exprType arg = def.args.args[i + 1];
                 if (arg instanceof Name) {
@@ -1366,16 +1369,16 @@ public class StaticCodeAnalysis {
         @Override
         public Object visitClassDef(ClassDef n) throws Exception {
             walk(n.bases);
-            List<Class<?>> previous = overrideBases;
-            overrideBases = new ArrayList<>();
-            if (collectCalls || query != null || queryLocalNames) {
-                for (exprType base : n.bases) {
-                    JavaValue v = javaValue(base);
-                    if (v != null && v.classReference) overrideBases.add(v.type);
+                List<Class<?>> previous = overrideBases;
+                overrideBases = new ArrayList<>();
+                if (collectCalls || query != null || queryLocalNames) {
+                    for (exprType base : n.bases) {
+                        JavaValue v = javaValue(base);
+                        if (v != null && v.classReference) overrideBases.add(v.type);
+                    }
                 }
-            }
             nested(null,n.body,null,false);
-            overrideBases = previous;
+                overrideBases = previous;
             bind(n.name,null,false);
             return null;
         }
@@ -1803,9 +1806,15 @@ public class StaticCodeAnalysis {
         a.queryLocalNames = true;
         a.queryLine = line;
         a.queryColumn = column;
-        try { a.run(prepareCompletion(a, env, script)); }
-        catch (QueryComplete done) { return a.localNames; }
-        catch (Exception ex) { throw new IllegalStateException("Local name query failed", ex); }
+        try {
+            a.run(prepareCompletion(a, env, script));
+        }
+        catch (QueryComplete done) {
+            return a.localNames;
+        }
+        catch (Exception ex) {
+            throw new IllegalStateException("Local name query failed", ex);
+        }
         return Collections.emptyMap();
     }
 
@@ -1823,8 +1832,12 @@ public class StaticCodeAnalysis {
         analyzer.query = ((Expr) expr.body[0]).value;
         analyzer.queryLine = line;
         analyzer.queryColumn = column;
-        try { analyzer.run(prepareCompletion(analyzer, env, script)); }
-        catch (QueryComplete done) { return instanceOnly && analyzer.queryClassReference ? null : analyzer.queryResult; }
+        try {
+            analyzer.run(prepareCompletion(analyzer, env, script));
+        }
+        catch (QueryComplete done) {
+            return instanceOnly && analyzer.queryClassReference ? null : analyzer.queryResult;
+        }
         catch (Exception ex) { throw new IllegalStateException("Type query failed", ex); }
         return instanceOnly && analyzer.queryClassReference ? null : analyzer.queryResult;
     }

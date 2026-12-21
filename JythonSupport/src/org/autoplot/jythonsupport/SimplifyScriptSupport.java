@@ -255,7 +255,7 @@ public class SimplifyScriptSupport {
 
     /** Follow only the lexical suite containing the caret; never execute a test or loop. */
     private static String resolveStringBlock(stmtType[] body, int row, int column,
-            Map<String,Object> env, int end, int depth) {
+            Map<String, Object> env, int end, int depth) {
         if (body == null || depth > 64) return null;
         for (int i = 0; i < body.length; i++) {
             stmtType t = body[i];
@@ -263,7 +263,7 @@ public class SimplifyScriptSupport {
             if (t.beginLine > row) return null;
             if (t.beginLine == row) {
                 exprType value = t instanceof Assign ? ((Assign)t).value
-                        : t instanceof Expr ? ((Expr)t).value : null;
+                    : t instanceof Expr ? ((Expr)t).value : null;
                 if (value instanceof Call) {
                     Call c = (Call)value;
                     if (c.args.length > 0 && c.func instanceof Name
@@ -279,13 +279,15 @@ public class SimplifyScriptSupport {
                 for (exprType target : a.targets) {
                     if (target instanceof Name) {
                         String name = ((Name)target).id;
-                        if (value == null) env.remove(name); else env.put(name, value);
+                        if (value == null) env.remove(name);
+                        else env.put(name, value);
                     }
                 }
             } else if (row < next) {
                 java.util.List<stmtType[]> suites = new java.util.ArrayList<>();
                 if (t instanceof If) {
-                    suites.add(((If)t).body); suites.add(((If)t).orelse);
+                    suites.add(((If)t).body);
+                    suites.add(((If)t).orelse);
                 } else if (t instanceof org.python.parser.ast.For) {
                     suites.add(((org.python.parser.ast.For)t).body);
                     suites.add(((org.python.parser.ast.For)t).orelse);
@@ -392,7 +394,7 @@ public class SimplifyScriptSupport {
         String base = simplifyScriptToCompletionsLegacy(legacyPrefix);
         try {
             org.das2.jythoncompletion.StaticCompletionSource repaired =
-                    org.das2.jythoncompletion.StaticCompletionSource.prepare(source, caret);
+                org.das2.jythoncompletion.StaticCompletionSource.prepare(source, caret);
             int line = repaired.line;
             String prepared = repaired.source;
             Map<String, Class<?>> names = StaticCodeAnalysis.getLocalCompletionNames(prepared, line, 1, true);
@@ -411,7 +413,7 @@ public class SimplifyScriptSupport {
                 Class<?> type = entry.getValue();
                 String name = entry.getKey();
                 out.append("# ").append(name).append("__CLASSTYPE = ")
-                        .append(type == null ? "unknown" : type.getName()).append('\n');
+                    .append(type == null ? "unknown" : type.getName()).append('\n');
                 if (type == null || type.isArray() || type.isPrimitive()
                         || type.getEnclosingClass() != null || type.getPackage() == null
                         || !java.lang.reflect.Modifier.isPublic(type.getModifiers())
@@ -419,8 +421,8 @@ public class SimplifyScriptSupport {
                         || !name.matches("[A-Za-z_][A-Za-z0-9_]*")) continue;
                 // Import only the class, never construct an instance or evaluate user code.
                 out.append("try:\n    from ").append(type.getPackage().getName())
-                        .append(" import ").append(type.getSimpleName()).append(" as ")
-                        .append(name).append("__CLASSTYPE\nexcept ImportError:\n    pass\n");
+                    .append(" import ").append(type.getSimpleName()).append(" as ")
+                    .append(name).append("__CLASSTYPE\nexcept ImportError:\n    pass\n");
             }
             return out.toString();
         } catch (RuntimeException | LinkageError ex) {

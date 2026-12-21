@@ -378,13 +378,15 @@ public class EditorTextPane extends JEditorPane {
     }
     
     public void showCompletionsView() {
-        String doThis= this.getSelectedText();
-        if ( doThis==null || doThis.length()==0 ) {
-            doThis= this.getText();
-            doThis= doThis.substring( 0,this.getCaretPosition() );
-        }
+        String selected = this.getSelectedText();
+        boolean hasSelection = selected != null && !selected.isEmpty();
+        String source = hasSelection ? selected : this.getText();
+        int caret = hasSelection ? source.length() : this.getCaretPosition();
+        String prefix = source.substring(0, caret);
         try {
-            String scriptPrime= SimplifyScriptSupport.simplifyScriptToCompletions(doThis);
+            String scriptPrime = Boolean.getBoolean("autoplot.staticCompletions")
+                ? SimplifyScriptSupport.simplifyScriptToCompletionsStatic(source, caret, prefix)
+                : SimplifyScriptSupport.simplifyScriptToCompletionsLegacy(prefix);
             showInCompletionsEditorPane( scriptPrime, "Completions");
         } catch ( NumberFormatException | PySyntaxError ex ) {
             logger.log( Level.WARNING, ex.getMessage(), ex );
