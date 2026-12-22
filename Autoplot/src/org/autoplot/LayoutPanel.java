@@ -743,10 +743,16 @@ public class LayoutPanel extends javax.swing.JPanel {
                 try {
                     PlotElementController pec= peles[iindices[i]].getController();
                     selected.add( pec.getRenderer() );
-                    dsfs.add( (DataSourceFilter)DomUtil.getElementById( dom, pec.getPlotElement().getDataSourceFilterId() ) );
-                    Plot pp= (Plot)DomUtil.getElementById( dom, pec.getPlotElement().getPlotId() );
-                    if ( !plots.contains(pp) ) {
-                        plots.add( pp );
+                    String dsfid= pec.getPlotElement().getDataSourceFilterId();
+                    String plotid= pec.getPlotElement().getPlotId();
+                    if ( dsfid.trim().length()>0 ) {
+                        dsfs.add( (DataSourceFilter)DomUtil.getElementById( dom, dsfid ) );
+                    }
+                    if ( plotid.trim().length()>0 ) {
+                        Plot pp= (Plot)DomUtil.getElementById( dom, plotid );
+                        if ( !plots.contains(pp) ) {
+                            plots.add( pp );
+                        }
                     }
                     if ( dsfs.size()>0 ) {
                         dataSourceList.setSelectedValue( dsfs.get(0), true);        
