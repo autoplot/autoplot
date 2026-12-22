@@ -380,7 +380,7 @@ public class SimplifyScriptSupport {
      * @see JythonUtil#simplifyScriptToGetParams(java.lang.String, boolean)
      */
     public static String simplifyScriptToCompletions(String script) throws PySyntaxError {
-        if (Boolean.getBoolean("autoplot.staticCompletions")) {
+        if (Boolean.getBoolean("staticCompletions")) {
             return simplifyScriptToCompletionsStatic(script, script.length(), script);
         }
         return simplifyScriptToCompletionsLegacy(script);

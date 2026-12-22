@@ -146,7 +146,7 @@ public class JythonCompletionTask implements CompletionTask {
             JythonCompletionProvider.getInstance().setMessage("busy: getting completions");
             //HERE is a nice place for a breakpoint
                 CompletionContext cc = null;
-                if (Boolean.getBoolean("autoplot.staticCompletions")) {
+                if (Boolean.getBoolean("staticCompletions")) {
                     int caret = editor.getCaretPosition();
                     int row = Utilities.getRowStart(editor, caret);
                     String before = editor.getText(row, caret - row);
@@ -299,7 +299,7 @@ public class JythonCompletionTask implements CompletionTask {
     
     /** Experimental static path. Unknown types retain the original completion path. */
     private static void staticTrace(String message) {
-        if (Boolean.getBoolean("autoplot.staticCompletions.trace"))
+        if (Boolean.getBoolean("staticCompletions.trace"))
             System.err.println("[static completion] " + message);
     }
 
@@ -350,7 +350,7 @@ public class JythonCompletionTask implements CompletionTask {
                     staticTrace("candidate=" + candidate.name);
             } catch (RuntimeException | LinkageError ex) {
                 logger.log(Level.FINE, "Static completion unavailable; using legacy", ex);
-                if (Boolean.getBoolean("autoplot.staticCompletions.trace")) ex.printStackTrace(System.err);
+                if (Boolean.getBoolean("staticCompletions.trace")) ex.printStackTrace(System.err);
                 return 0;
             }
             for (StaticMemberCompletion.Candidate c : candidates) {
@@ -376,7 +376,7 @@ public class JythonCompletionTask implements CompletionTask {
         }
 
     private int queryMethods(CompletionContext cc, CompletionResultSet rs) throws BadLocationException {
-        if (Boolean.getBoolean("autoplot.staticCompletions")) {
+        if (Boolean.getBoolean("staticCompletions")) {
             int count = queryMethodsStatic(cc, rs);
             if (count > 0) return count;
             staticTrace("no static candidates; falling back to legacy");
@@ -961,7 +961,7 @@ public class JythonCompletionTask implements CompletionTask {
      * @return subset sufficient to provide completions
      */
     private String sanitizeLeaveImports( String src ) {
-        if (Boolean.getBoolean("autoplot.staticCompletions")) {
+        if (Boolean.getBoolean("staticCompletions")) {
             return SimplifyScriptSupport.simplifyScriptToCompletionsStatic(
                     editor.getText(), editor.getCaretPosition(), src);
         }
@@ -1013,7 +1013,7 @@ public class JythonCompletionTask implements CompletionTask {
     
     private Map<String, Class<?>> queryFunctionLocals(CompletionContext cc,
             CompletionResultSet rs) throws BadLocationException {
-        if (!Boolean.getBoolean("autoplot.staticCompletions")) return Collections.emptyMap();
+        if (!Boolean.getBoolean("staticCompletions")) return Collections.emptyMap();
         Map<String, Class<?>> names;
         try {
             StaticCompletionSource prepared = StaticCompletionSource.prepare(

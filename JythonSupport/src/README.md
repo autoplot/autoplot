@@ -1,6 +1,6 @@
 # Experimental static member completion
 
-Overlay org/ onto the supplied JythonSupport source tree. Enable with `-Dautoplot.staticCompletions=true` or `from java.lang import System; System.setProperty("autoplot.staticCompletions", "true")`. Clear the property to restore legacy behavior. Default is legacy.
+Overlay org/ onto the supplied JythonSupport source tree. Enable with `-DstaticCompletions=true` or `from java.lang import System; System.setProperty("staticCompletions", "true")`. Clear the property to restore legacy behavior. Default is legacy.
 
 Only METHOD_NAME queries change. Unknown types, class references, Python-native types, arrays, parse failures and zero matches fall back to the original implementation, including its existing safe-completion setting. URI, imports, names and command argument dispatch are unchanged. The static analyzer already has a getDataSet return hint; its existing environment and inference are reused. The legacy simplifier is untouched. Static results do not execute user source; fallback may.
 
