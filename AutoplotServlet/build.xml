@@ -20,6 +20,17 @@
         <echo>after: ${timestamp}</echo>
         <echo file="build/web/WEB-INF/classes/buildTime.txt">${timestamp}</echo>
     </target>
+    <target name="-pre-compile">
+        <echo message="j2ee.server.home=${j2ee.server.home}"/>
+        <echo message="j2ee.platform.classpath=${j2ee.platform.classpath}"/>
+        <echo message="javac.classpath=${javac.classpath}"/>
+        <available
+            classname="javax.servlet.http.HttpServlet"
+            classpath="${j2ee.platform.classpath}"
+            property="servlet.api.available"/>
+        <fail unless="servlet.api.available"
+            message="Servlet API missing from platform classpath"/>
+    </target>
     
     <!--
 
