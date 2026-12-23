@@ -441,6 +441,8 @@ public class StaticCodeAnalysis {
         String enumMarker;
         List<String> enumMatches = Collections.emptyList();
         int enumPrefixLength;
+        int enumSuffixLength;
+        boolean enumReplaceWhole;
 
         /** Read literal string enumerations only; never evaluate constraints. */
         List<String> allowedStrings(exprType expression) {
@@ -482,12 +484,13 @@ public class StaticCodeAnalysis {
             String value = ((Str) literal).s;
             if (enumMarker != null) {
                 int marker = value.indexOf(enumMarker);
-                if (marker >= 0 && marker + enumMarker.length() == value.length()) {
+                if (marker >= 0 && (enumReplaceWhole || marker + enumMarker.length() == value.length())) {
                     String prefix = value.substring(0, marker);
                     enumPrefixLength = prefix.length();
+                    enumSuffixLength = value.length() - marker - enumMarker.length();
                     enumMatches = new ArrayList<>();
                     for (String option : values) {
-                        if (option.startsWith(prefix)) enumMatches.add(option);
+                        if (enumReplaceWhole || option.startsWith(prefix)) enumMatches.add(option);
                     }
                     throw new QueryComplete();
                 }
@@ -2033,16 +2036,28 @@ public class StaticCodeAnalysis {
      * An empty result means no recognized enumeration context.
      */
     public static List<String> getAllowedValueCompletions(String script, int caret, boolean appContext) {
+        return queryAllowedValues(script, caret, appContext, false);
+    }
+
+    /** Whole-value choices, preceded by lengths to the left and right of the caret. */
+    public static List<String> getAllowedValueReplacements(String script, int caret, boolean appContext) {
+        return queryAllowedValues(script, caret, appContext, true);
+    }
+
+    private static List<String> queryAllowedValues(String script, int caret, boolean appContext,
+            boolean replaceWhole) {
         String marker = "__AUTOPLOT_ENUM_CARET__";
         if (caret < 0 || caret > script.length() || script.contains(marker)) return Collections.emptyList();
         Analyzer a = analyzer(getEnvironment(appContext), null);
         a.enumMarker = marker;
+        a.enumReplaceWhole = replaceWhole;
         try {
             String marked = script.substring(0, caret) + marker + script.substring(caret);
             a.run((Module) org.python.core.parser.parse(marked, "exec"));
         } catch (QueryComplete done) {
             List<String> result = new ArrayList<>();
             result.add(Integer.toString(a.enumPrefixLength));
+            if (replaceWhole) result.add(Integer.toString(a.enumSuffixLength));
             result.addAll(a.enumMatches);
             return result;
         } catch (Exception ex) {
@@ -2126,8 +2141,7 @@ public class StaticCodeAnalysis {
     public static List<SimpleNode> showReadButNotAssigned(String script, boolean appContext, String pwd) {
         return analyze(script,appContext,pwd).undefined;
     }
-    public static List<SimpleNode> showReassignFunctionCall(
-            String script, boolean appContext, String pwd) {
+    public static List<SimpleNode> showReassignFunctionCall(String script, boolean appContext, String pwd) {
         AnalysisResult result = analyze(script, appContext, pwd);
         return new ArrayList<>(result.nonCallable);
     }

@@ -148,7 +148,9 @@ public class JythonCompletionTask implements CompletionTask {
                 CompletionContext cc = null;
                 if (Boolean.getBoolean("autoplot.staticCompletions")) {
                     int caret = editor.getCaretPosition();
-                    int row = Utilities.getRowStart(editor, caret);
+                    int row = editor.getDocument().getDefaultRootElement()
+                            .getElement(editor.getDocument().getDefaultRootElement().getElementIndex(caret))
+                            .getStartOffset();
                     String before = editor.getText(row, caret - row);
                     java.util.regex.Matcher definition = java.util.regex.Pattern.compile(
                             "[ \t]*def[ \t]+([a-zA-Z_][a-zA-Z_0-9]*)?").matcher(before);
@@ -164,17 +166,38 @@ public class JythonCompletionTask implements CompletionTask {
                     }
                     // Enumerated strings take precedence over resource completions.
                     if (before.indexOf('\'') >= 0 || before.indexOf('"') >= 0) {
+                        String source = editor.getDocument().getText(0, editor.getDocument().getLength());
                         List<String> choices = org.autoplot.jythonsupport.StaticCodeAnalysis
-                                .getAllowedValueCompletions(editor.getText(), caret, true);
+                                .getAllowedValueReplacements(source, caret, true);
                         if (!choices.isEmpty()) {
-                            int length = Integer.parseInt(choices.get(0));
-                            for (String value : choices.subList(1, choices.size())) {
-                                // Avoid inserting unescaped quotes or control characters.
-                                if (!value.matches("[a-zA-Z0-9_. /:+-]*")
-                                        || length > before.length()
-                                        || !value.startsWith(before.substring(before.length() - length))) continue;
-                                arg0.addItem(new DefaultCompletionItem(value, length, value,
-                                        value, null));
+                            int left = Integer.parseInt(choices.get(0));
+                            int right = Integer.parseInt(choices.get(1));
+                            int start = caret - left;
+                            int end = caret + right;
+                            // Only replace ordinary, unescaped single-line literals.
+                            if (start > 0 && end < source.length()
+                                    && (source.charAt(start - 1) == '\'' || source.charAt(start - 1) == '"')
+                                    && source.charAt(start - 1) == source.charAt(end)
+                                    && source.substring(start, end).matches("[a-zA-Z0-9_. /:+-]*")) {
+                                final String original = source.substring(start, end);
+                                for (String value : choices.subList(2, choices.size())) {
+                                    if (!value.matches("[a-zA-Z0-9_. /:+-]*")) continue;
+                                    arg0.addItem(new DefaultCompletionItem(value, 0, value, value, null) {
+                                        @Override
+                                        public void defaultAction(javax.swing.text.JTextComponent component) {
+                                            try {
+                                                int position = component.getCaretPosition() - left;
+                                                if (position < 0 || !component.getDocument()
+                                                        .getText(position, original.length()).equals(original)) return;
+                                                component.select(position, position + original.length());
+                                                component.replaceSelection(value);
+                                                org.das2.jythoncompletion.ui.CompletionImpl.get().hideCompletion(false);
+                                            } catch (BadLocationException ex) {
+                                                logger.log(Level.FINE, "Enumeration replacement failed", ex);
+                                            }
+                                        }
+                                    });
+                                }
                             }
                             return;
                         }

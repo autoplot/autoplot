@@ -78,3 +78,9 @@ string contents, before the closing quote. No constraint expression is executed.
 Numeric/mixed enumerations, formatted constraints and global/cross-scope value
 inference are not supported. Existing URI dispatch remains available when no
 enumeration context is recognized.
+
+Version 24: restrict the legacy name-conflict channel to non-callable predefined function names. Other diagnostics remain in AnalysisResult for the editor.
+
+Version 25: use document offsets and logical lines for enum dispatch; preserve corrected legacy method.
+
+Version 26: whole-string enumeration replacement in editor; legacy prefix API retained.
