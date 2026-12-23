@@ -452,6 +452,26 @@ public class EditorTextPane extends JEditorPane {
         if (n instanceof Name) {
             len = ((Name) n).id.length();
 
+        } else if (n instanceof org.python.parser.ast.Str) {
+            String[] lines = getText().split("\\r?\\n", -1);
+            if (n.beginLine <= lines.length) {
+                String line = lines[n.beginLine - 1];
+                int start = n.beginColumn - 1;
+                int q = start;
+                while (q < line.length() && "rRuU".indexOf(line.charAt(q)) >= 0) q++;
+                if (q < line.length() && (line.charAt(q) == '\'' || line.charAt(q) == '"')) {
+                    char quote = line.charAt(q);
+                    for (int j = q + 1; j < line.length(); j++) {
+                        if (line.charAt(j) == '\\') {
+                            j++;
+                        } else if (line.charAt(j) == quote) {
+                            len = j - start + 1;
+                            break;
+                        }
+                    }
+                }
+            }
+
         } else if (n instanceof aliasType) {
             aliasType a = (aliasType) n;
 

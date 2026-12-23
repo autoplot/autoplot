@@ -150,6 +150,18 @@ public class JythonCompletionTask implements CompletionTask {
                     int caret = editor.getCaretPosition();
                     int row = Utilities.getRowStart(editor, caret);
                     String before = editor.getText(row, caret - row);
+                    java.util.regex.Matcher definition = java.util.regex.Pattern.compile(
+                            "[ \t]*def[ \t]+([a-zA-Z_][a-zA-Z_0-9]*)?").matcher(before);
+                    if (definition.matches()) {
+                        String prefix = definition.group(1) == null ? "" : definition.group(1);
+                        List<String> declarations = org.autoplot.jythonsupport.StaticCodeAnalysis
+                                .getOverrideCompletions(editor.getText(), caret, true);
+                        for (String declaration : declarations) {
+                            arg0.addItem(new DefaultCompletionItem(declaration, prefix.length(),
+                                    declaration, declaration, null));
+                        }
+                        if (!declarations.isEmpty()) return;
+                    }
                     // Enumerated strings take precedence over resource completions.
                     if (before.indexOf('\'') >= 0 || before.indexOf('"') >= 0) {
                         List<String> choices = org.autoplot.jythonsupport.StaticCodeAnalysis

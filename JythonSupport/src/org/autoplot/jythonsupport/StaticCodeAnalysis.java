@@ -224,6 +224,8 @@ public class StaticCodeAnalysis {
         final Map<FunctionDef, JavaValue[]> seedTypes = new IdentityHashMap<>();
         exprType query;
         boolean queryLocalNames;
+        boolean queryOverrides;
+        List<String> overrideSuggestions = Collections.emptyList();
         ClassDef currentClass;
         String instanceParameter;
         final Map<ClassDef, Map<String, JavaValue>> instanceFields = new IdentityHashMap<>();
@@ -1048,6 +1050,16 @@ public class StaticCodeAnalysis {
         }
 
         void captureQuery() {
+            if (queryOverrides) {
+                if (currentClass != null && !scope.function && !overrideBases.isEmpty()) {
+                    Set<String> existing = new HashSet<>();
+                    for (stmtType statement : currentClass.body) {
+                        if (statement instanceof FunctionDef) existing.add(((FunctionDef) statement).name);
+                    }
+                    overrideSuggestions = overrideDeclarations(overrideBases, existing);
+                }
+                throw new QueryComplete();
+            }
             if (queryLocalNames) {
                 // Only supplement the legacy namespace with definitely bound function locals.
                 if (scope.function || complexDepth > 0 || queryLocalNames) {
@@ -1951,6 +1963,71 @@ public class StaticCodeAnalysis {
         return Collections.emptyMap();
     }
 
+    /** Suggest inherited Java method declarations at an incomplete def header. */
+    public static List<String> getOverrideCompletions(String script, int caret, boolean appContext) {
+        if (caret < 0 || caret > script.length()) return Collections.emptyList();
+        int start = script.lastIndexOf('\n', caret - 1) + 1;
+        java.util.regex.Matcher match = java.util.regex.Pattern.compile(
+                "([ \t]*)def[ \t]+([a-zA-Z_][a-zA-Z_0-9]*)?").matcher(script.substring(start, caret));
+        if (!match.matches()) return Collections.emptyList();
+        int end = script.indexOf('\n', caret);
+        if (end < 0) end = script.length();
+        if (!script.substring(caret, end).trim().isEmpty()) return Collections.emptyList();
+        String prefix = match.group(2) == null ? "" : match.group(2);
+        String repaired = script.substring(0, start) + match.group(1) + "pass" + script.substring(end);
+        Analyzer a = analyzer(getEnvironment(appContext), null);
+        a.queryLocalNames = true;
+        a.queryOverrides = true;
+        a.queryLine = script.substring(0, start).split("\n", -1).length;
+        a.queryColumn = 1;
+        try {
+            a.run((Module) org.python.core.parser.parse(repaired, "exec"));
+        } catch (QueryComplete done) {
+            List<String> matches = new ArrayList<>();
+            for (String declaration : a.overrideSuggestions) {
+                if (declaration.startsWith(prefix)) matches.add(declaration);
+            }
+            return matches;
+        } catch (Exception | LinkageError ex) {
+            return Collections.emptyList();
+        }
+        return Collections.emptyList();
+    }
+
+    private static List<String> overrideDeclarations(List<Class<?>> bases, Set<String> existing) {
+        Map<String, Method> methods = new TreeMap<>();
+        for (Class<?> base : bases) {
+            List<Method> candidates = new ArrayList<>(Arrays.asList(base.getMethods()));
+            for (Class<?> c = base; c != null; c = c.getSuperclass()) {
+                for (Method m : c.getDeclaredMethods()) {
+                    if (Modifier.isProtected(m.getModifiers())) candidates.add(m);
+                }
+            }
+            for (Method m : candidates) {
+                int mod = m.getModifiers();
+                if (Modifier.isStatic(mod) || Modifier.isFinal(mod) || m.isBridge()
+                        || m.isSynthetic() || existing.contains(m.getName())
+                        || m.getDeclaringClass() == Object.class) continue;
+                String key = m.getName() + ":" + m.getParameterCount();
+                if (!methods.containsKey(key)) methods.put(key, m);
+            }
+        }
+        List<String> result = new ArrayList<>();
+        for (Method m : methods.values()) {
+            StringBuilder declaration = new StringBuilder(m.getName()).append("(self");
+            java.lang.reflect.Parameter[] parameters = m.getParameters();
+            for (int i = 0; i < parameters.length; i++) {
+                Class<?> type = parameters[i].getType();
+                String name = parameters[i].isNamePresent() ? parameters[i].getName() : "arg" + (i + 1);
+                if (parameters.length == 1 && java.awt.Graphics.class.isAssignableFrom(type)) name = "g";
+                if (parameters.length == 1 && java.util.EventObject.class.isAssignableFrom(type)) name = "evt";
+                declaration.append(", ").append(name);
+            }
+            result.add(declaration.append("):").toString());
+        }
+        return result;
+    }
+
     /** Return literal string choices for a caret inside a complete string expression.
      * The first entry is the decoded prefix length; subsequent entries are choices.
      * An empty result means no recognized enumeration context.
@@ -2049,18 +2126,10 @@ public class StaticCodeAnalysis {
     public static List<SimpleNode> showReadButNotAssigned(String script, boolean appContext, String pwd) {
         return analyze(script,appContext,pwd).undefined;
     }
-    public static List<SimpleNode> showReassignFunctionCall(String script, boolean appContext, String pwd) {
+    public static List<SimpleNode> showReassignFunctionCall(
+            String script, boolean appContext, String pwd) {
         AnalysisResult result = analyze(script, appContext, pwd);
-        // The legacy editor has no separate invalid-operation channel.
-        List<SimpleNode> nodes = new ArrayList<>(result.nonCallable);
-        nodes.addAll(result.invalidOperations);
-        nodes.addAll(result.discardedComparisons);
-        nodes.addAll(result.duplicateKeys);
-        nodes.addAll(result.unreachable);
-        nodes.addAll(result.argumentErrors);
-        nodes.addAll(result.unpackingErrors);
-        for (JavaDiagnostic diagnostic : result.javaDiagnostics) nodes.add(diagnostic.node);
-        return nodes;
+        return new ArrayList<>(result.nonCallable);
     }
     public static List<SimpleNode> showWriteWithoutRead(String script, ScriptContext context, String pwd) {
         return analyze(script, context, pwd).unused;
