@@ -106,6 +106,7 @@ public class StaticCodeAnalysis {
     /** Flow state: definitely assigned names and definitely non-callable values. */
     private static class Flow {
         final Set<String> defined = new HashSet<>();
+        final Map<String, List<String>> allowedStrings = new HashMap<>();
         final Set<String> nonCallable = new HashSet<>();
         final Map<String, JavaValue> javaValues = new HashMap<>();
         final Map<String, Class<?>> importedReturns = new HashMap<>();
@@ -119,6 +120,7 @@ public class StaticCodeAnalysis {
         Flow copy() {
             Flow f = new Flow();
             f.defined.addAll(defined);
+            f.allowedStrings.putAll(allowedStrings);
             f.nonCallable.addAll(nonCallable);
             f.kinds.putAll(kinds);
             f.javaValues.putAll(javaValues);
@@ -140,6 +142,7 @@ public class StaticCodeAnalysis {
             if (!b.reachable) return a.copy();
             Flow f = a.copy();
             f.defined.retainAll(b.defined);
+            f.allowedStrings.entrySet().removeIf(e -> !e.getValue().equals(b.allowedStrings.get(e.getKey())));
             for (Map.Entry<String, Set<SimpleNode>> e : b.reaching.entrySet())
                 f.reaching.computeIfAbsent(e.getKey(), k -> new HashSet<>()).addAll(e.getValue());
             f.nonCallable.retainAll(b.nonCallable);
@@ -221,6 +224,15 @@ public class StaticCodeAnalysis {
         final Map<FunctionDef, JavaValue[]> seedTypes = new IdentityHashMap<>();
         exprType query;
         boolean queryLocalNames;
+        ClassDef currentClass;
+        String instanceParameter;
+        final Map<ClassDef, Map<String, JavaValue>> instanceFields = new IdentityHashMap<>();
+        final Map<String, Class<?>> instanceMembers = new TreeMap<>();
+        boolean isInstanceReceiver(exprType expression) {
+            return currentClass != null && instanceParameter != null && expression instanceof Name
+                    && instanceParameter.equals(((Name) expression).id);
+        }
+
         final Map<String, Class<?>> localNames = new TreeMap<>();
         int queryLine, queryColumn;
         Class<?> queryResult;
@@ -274,6 +286,7 @@ public class StaticCodeAnalysis {
             flow.reaching.put(name, next);
             if (complexDepth > 0 && node != null) s.used.add(node);
             flow.defined.add(name);
+            flow.allowedStrings.remove(name);
             flow.kinds.remove(name);
             flow.javaValues.remove(name);
             flow.importedReturns.remove(name);
@@ -295,6 +308,7 @@ public class StaticCodeAnalysis {
             else if (n.ctx == Name.Del) {
                 read(n);
                 flow.defined.remove(n.id);
+                flow.allowedStrings.remove(n.id);
                 flow.nonCallable.remove(n.id);
                 flow.kinds.remove(n.id);
                 flow.javaValues.remove(n.id);
@@ -314,6 +328,7 @@ public class StaticCodeAnalysis {
                     result.unpackingErrors.add(target);
                 }
             }
+            List<String> allowed = allowedStrings(n.value);
             ValueKind kind = kindOf(n.value);
             JavaValue javaValue = javaValue(n.value);
             // Do not track entries through aliases or escaping containers.
@@ -334,7 +349,16 @@ public class StaticCodeAnalysis {
                                 + " to " + javaValue.type.getSimpleName()));
                     }
                 }
+                if (collectCalls && t instanceof Attribute && isInstanceReceiver(((Attribute) t).value)) {
+                    Map<String, JavaValue> fields = instanceFields.computeIfAbsent(currentClass, k -> new TreeMap<>());
+                    String name = ((Attribute) t).attr;
+                    if (!fields.containsKey(name)) fields.put(name, javaValue);
+                    else if (!Objects.equals(fields.get(name), javaValue)) fields.put(name, null);
+                }
                 target(t, false);
+                if (t instanceof Name && allowed != null) {
+                    flow.allowedStrings.put(((Name) t).id, allowed);
+                }
                     if (t instanceof Subscript) {
                         Subscript sub = (Subscript)t;
                         String key = stringIndex(sub);
@@ -412,8 +436,86 @@ public class StaticCodeAnalysis {
             return ValueKind.UNKNOWN;
         }
 
+        String enumMarker;
+        List<String> enumMatches = Collections.emptyList();
+        int enumPrefixLength;
+
+        /** Read literal string enumerations only; never evaluate constraints. */
+        List<String> allowedStrings(exprType expression) {
+            if (flow.dynamic || flow.externalNamespace) return null;
+            if (expression instanceof Name) {
+                String name = ((Name) expression).id;
+                return globalWrites.contains(name) ? null : flow.allowedStrings.get(name);
+            }
+            if (!(expression instanceof Call)) return null;
+            Call call = (Call) expression;
+            if (!(call.func instanceof Name) || !"getParam".equals(((Name) call.func).id)
+                    || !unshadowed("getParam") || !simpleCall(call) || call.args.length != 4
+                    || !(call.args[1] instanceof Str)) return null;
+            exprType constraint = call.args[3];
+            if (constraint instanceof Dict) {
+                Dict dict = (Dict) constraint;
+                constraint = null;
+                for (int i = 0; i < dict.keys.length; i++) {
+                    if (!(dict.keys[i] instanceof Str)) return null;
+                    if ("format".equals(((Str) dict.keys[i]).s)) return null;
+                    if ("values".equals(((Str) dict.keys[i]).s)) {
+                        if (constraint != null) return null;
+                        constraint = dict.values[i];
+                    }
+                }
+            }
+            if (!(constraint instanceof org.python.parser.ast.List)) return null;
+            List<String> values = new ArrayList<>();
+            for (exprType item : ((org.python.parser.ast.List) constraint).elts) {
+                if (!(item instanceof Str)) return null;
+                String value = ((Str) item).s;
+                if (!values.contains(value)) values.add(value);
+            }
+            return values.isEmpty() ? null : values;
+        }
+
+        void checkAllowed(exprType literal, List<String> values) {
+            if (values == null || !(literal instanceof Str) || !flow.reachable) return;
+            String value = ((Str) literal).s;
+            if (enumMarker != null) {
+                int marker = value.indexOf(enumMarker);
+                if (marker >= 0 && marker + enumMarker.length() == value.length()) {
+                    String prefix = value.substring(0, marker);
+                    enumPrefixLength = prefix.length();
+                    enumMatches = new ArrayList<>();
+                    for (String option : values) {
+                        if (option.startsWith(prefix)) enumMatches.add(option);
+                    }
+                    throw new QueryComplete();
+                }
+                return;
+            }
+            if (!values.contains(value) && complexDepth == 0 && !collectCalls) {
+                result.javaDiagnostics.add(new JavaDiagnostic(literal,
+                        "Value '" + value + "' is not in getParam allowed values " + values));
+            }
+        }
+
+        @Override
+        public Object visitCompare(Compare n) throws Exception {
+            exprType left = n.left;
+            for (int i = 0; i < n.comparators.length; i++) {
+                exprType right = n.comparators[i];
+                if (n.ops[i] == Compare.Eq || n.ops[i] == Compare.NotEq) {
+                    checkAllowed(right, allowedStrings(left));
+                    checkAllowed(left, allowedStrings(right));
+                }
+                left = right;
+            }
+            n.traverse(this);
+            return null;
+        }
+
         @Override
         public Object visitCall(Call n) throws Exception {
+            List<String> allowed = allowedStrings(n);
+            if (allowed != null) checkAllowed(n.args[1], allowed);
                 if (collectCalls && (!scope.function || collectNestedCalls) && !flow.dynamic && flow.reachable
                         && n.func instanceof Name) {
                     FunctionDef def = flow.signatures.get(((Name) n.func).id);
@@ -680,6 +782,10 @@ public class StaticCodeAnalysis {
             }
             if (expression instanceof Attribute) {
                 Attribute a = (Attribute) expression;
+                if (completionInference() && isInstanceReceiver(a.value)) {
+                    Map<String, JavaValue> fields = instanceFields.get(currentClass);
+                    if (fields != null && fields.containsKey(a.attr)) return fields.get(a.attr);
+                }
                 JavaValue receiver = javaValue(a.value);
                 if (receiver == null) return null;
                 if (receiver.classReference) {
@@ -953,6 +1059,15 @@ public class StaticCodeAnalysis {
                 }
                 throw new QueryComplete();
             }
+            if (isInstanceReceiver(query)) {
+                Map<String, JavaValue> fields = instanceFields.get(currentClass);
+                if (fields != null) for (Map.Entry<String, JavaValue> e : fields.entrySet()) {
+                    instanceMembers.put(e.getKey(), completionType(e.getValue()));
+                }
+                for (stmtType statement : currentClass.body) {
+                    if (statement instanceof FunctionDef) instanceMembers.put(((FunctionDef) statement).name, null);
+                }
+            }
             JavaValue value = javaValue(query);
             queryResult = completionType(value);
             queryClassReference = value != null && value.classReference;
@@ -1134,6 +1249,7 @@ public class StaticCodeAnalysis {
             if (!guaranteed) flow = Flow.merge(start, flow);
                 if (!collectCalls) flow.signatures.clear();
             flow.javaValues.clear();
+            flow.allowedStrings.clear();
             flow.kinds.clear(); // Loop-carried types are not yet solved to a fixed point.
             walk(n.orelse);
             return null;
@@ -1150,6 +1266,7 @@ public class StaticCodeAnalysis {
                 if (!collectCalls) flow.signatures.clear();
             flow.javaValues.clear();
             flow.kinds.clear();
+            flow.allowedStrings.clear();
             walk(n.orelse);
             return null;
         }
@@ -1291,8 +1408,12 @@ public class StaticCodeAnalysis {
                 if (hints != null) for (int i = 0; i < hints.length; i++)
                     if (hints[i] != null && args.args[i] instanceof Name)
                         flow.javaValues.put(((Name) args.args[i]).id, hints[i]);
-                if (completionFunction != null && completionFunction.args == args)
+                if (completionFunction != null && completionFunction.args == args) {
                     applyOverrideHints(completionFunction);
+                    if (instanceParameter != null && !overrideBases.isEmpty()) {
+                        flow.javaValues.put(instanceParameter, new JavaValue(overrideBases.get(0), false));
+                    }
+                }
                 if (args.vararg != null) bind(args.vararg,null,false);
                 if (args.kwarg != null) bind(args.kwarg,null,false);
                 scope.writes.clear();
@@ -1316,7 +1437,12 @@ public class StaticCodeAnalysis {
                 if (collectCalls && !collectNestedCalls) return null;
                 FunctionDef previous = completionFunction;
                 completionFunction = n;
+                String savedParameter = instanceParameter;
+                instanceParameter = completionInference() && currentClass != null && !scope.function
+                        && n.args.args.length > 0 && n.args.args[0] instanceof Name
+                        ? ((Name) n.args.args[0]).id : null;
             nested(n.args,n.body,null,true);
+                instanceParameter = savedParameter;
                 completionFunction = previous;
             return null;
         }
@@ -1377,7 +1503,13 @@ public class StaticCodeAnalysis {
                         if (v != null && v.classReference) overrideBases.add(v.type);
                     }
                 }
+            ClassDef savedClass = currentClass;
+            String savedParameter = instanceParameter;
+            currentClass = n;
+            instanceParameter = null;
             nested(null,n.body,null,false);
+            currentClass = savedClass;
+            instanceParameter = savedParameter;
                 overrideBases = previous;
             bind(n.name,null,false);
             return null;
@@ -1792,6 +1924,7 @@ public class StaticCodeAnalysis {
         nestedEvidence.seedTypes.putAll(evidence.callTypes);
         nestedEvidence.run(module);
         target.callTypes.putAll(nestedEvidence.callTypes);
+        target.instanceFields.putAll(nestedEvidence.instanceFields);
         return module;
     }
 
@@ -1818,10 +1951,53 @@ public class StaticCodeAnalysis {
         return Collections.emptyMap();
     }
 
+    /** Return literal string choices for a caret inside a complete string expression.
+     * The first entry is the decoded prefix length; subsequent entries are choices.
+     * An empty result means no recognized enumeration context.
+     */
+    public static List<String> getAllowedValueCompletions(String script, int caret, boolean appContext) {
+        String marker = "__AUTOPLOT_ENUM_CARET__";
+        if (caret < 0 || caret > script.length() || script.contains(marker)) return Collections.emptyList();
+        Analyzer a = analyzer(getEnvironment(appContext), null);
+        a.enumMarker = marker;
+        try {
+            String marked = script.substring(0, caret) + marker + script.substring(caret);
+            a.run((Module) org.python.core.parser.parse(marked, "exec"));
+        } catch (QueryComplete done) {
+            List<String> result = new ArrayList<>();
+            result.add(Integer.toString(a.enumPrefixLength));
+            result.addAll(a.enumMatches);
+            return result;
+        } catch (Exception ex) {
+            return Collections.emptyList();
+        }
+        return Collections.emptyList();
+    }
+
     /** Completion queries must not confuse class references with instances. */
     public static Class<?> getInferredInstanceType(String script, String expression,
             int line, int column, boolean appContext) {
         return inferType(script, expression, line, column, getEnvironment(appContext), true);
+    }
+
+    /** Python members of the enclosing instance, without executing its class. */
+    public static Map<String, Class<?>> getInstanceCompletionMembers(String script, String expression,
+            int line, int column, boolean appContext) {
+        ScriptEnvironment env = getEnvironment(appContext);
+        Analyzer a = analyzer(env, null);
+        Module expr = (Module) org.python.core.parser.parse(expression + "\n", "exec");
+        if (expr.body.length != 1 || !(expr.body[0] instanceof Expr)) return Collections.emptyMap();
+        a.query = ((Expr) expr.body[0]).value;
+        a.queryLine = line;
+        a.queryColumn = column;
+        try {
+            a.run(prepareCompletion(a, env, script));
+        } catch (QueryComplete done) {
+            return a.instanceMembers;
+        } catch (Exception ex) {
+            throw new IllegalStateException("Instance member query failed", ex);
+        }
+        return a.instanceMembers;
     }
 
     private static Class<?> inferType(String script, String expression, int line, int column,

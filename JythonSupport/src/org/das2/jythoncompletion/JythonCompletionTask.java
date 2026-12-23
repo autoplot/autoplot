@@ -146,10 +146,27 @@ public class JythonCompletionTask implements CompletionTask {
             JythonCompletionProvider.getInstance().setMessage("busy: getting completions");
             //HERE is a nice place for a breakpoint
                 CompletionContext cc = null;
-                if (Boolean.getBoolean("staticCompletions")) {
+                if (Boolean.getBoolean("autoplot.staticCompletions")) {
                     int caret = editor.getCaretPosition();
                     int row = Utilities.getRowStart(editor, caret);
                     String before = editor.getText(row, caret - row);
+                    // Enumerated strings take precedence over resource completions.
+                    if (before.indexOf('\'') >= 0 || before.indexOf('"') >= 0) {
+                        List<String> choices = org.autoplot.jythonsupport.StaticCodeAnalysis
+                                .getAllowedValueCompletions(editor.getText(), caret, true);
+                        if (!choices.isEmpty()) {
+                            int length = Integer.parseInt(choices.get(0));
+                            for (String value : choices.subList(1, choices.size())) {
+                                // Avoid inserting unescaped quotes or control characters.
+                                if (!value.matches("[a-zA-Z0-9_. /:+-]*")
+                                        || length > before.length()
+                                        || !value.startsWith(before.substring(before.length() - length))) continue;
+                                arg0.addItem(new DefaultCompletionItem(value, length, value,
+                                        value, null));
+                            }
+                            return;
+                        }
+                    }
                     String[] expression = StaticCompletionSource.expressionPrefix(before);
                     if (expression != null && expression[0] != null) {
                         cc = new CompletionContext(CompletionContext.METHOD_NAME, expression[0], expression[1]);
@@ -299,7 +316,7 @@ public class JythonCompletionTask implements CompletionTask {
     
     /** Experimental static path. Unknown types retain the original completion path. */
     private static void staticTrace(String message) {
-        if (Boolean.getBoolean("staticCompletions.trace"))
+        if (Boolean.getBoolean("autoplot.staticCompletions.trace"))
             System.err.println("[static completion] " + message);
     }
 
@@ -308,6 +325,7 @@ public class JythonCompletionTask implements CompletionTask {
             int caret = editor.getCaretPosition();
             String source = editor.getText(0, caret);
             List<StaticMemberCompletion.Candidate> candidates;
+            int pythonCount = 0;
             try {
                 StaticCompletionSource prepared = StaticCompletionSource.prepare(editor.getText(), caret);
                 if (prepared == null) return 0;
@@ -324,6 +342,23 @@ public class JythonCompletionTask implements CompletionTask {
                     staticTrace("prepared source:\n" + prepared.source);
                     type = org.autoplot.jythonsupport.StaticCodeAnalysis.getInferredInstanceType(
                             prepared.source, cc.contextString, prepared.line, 1, true);
+                }
+                Map<String, Class<?>> pythonMembers;
+                try {
+                    pythonMembers = org.autoplot.jythonsupport.StaticCodeAnalysis.getInstanceCompletionMembers(
+                            editor.getText(), cc.contextString, prepared.line, 1, true);
+                } catch (RuntimeException ex) {
+                    pythonMembers = org.autoplot.jythonsupport.StaticCodeAnalysis.getInstanceCompletionMembers(
+                            prepared.source, cc.contextString, prepared.line, 1, true);
+                }
+                for (Map.Entry<String, Class<?>> entry : pythonMembers.entrySet()) {
+                    String name = entry.getKey();
+                    if (!name.startsWith(cc.completable)) continue;
+                    String label = name;
+                    if (entry.getValue() != null) label += " <i>(" + entry.getValue().getSimpleName() + ")</i>";
+                    rs.addItem(new DefaultCompletionItem(name, cc.completable.length(), name,
+                            label, null, JAVAMETHOD_SORT, LOCALVARICON));
+                    pythonCount++;
                 }
                 staticTrace("receiver=" + cc.contextString + " prefix=" + cc.completable
                         + " line=" + prepared.line + " type=" + type);
@@ -344,13 +379,13 @@ public class JythonCompletionTask implements CompletionTask {
             // Native Python types and arrays have Jython-specific members.
                 if (type == null || type.isArray() || type.isPrimitive()
                         || type.getName().startsWith("org.python.")
-                        || type.getName().startsWith("java.lang.")) return 0;
+                        || type.getName().startsWith("java.lang.")) return pythonCount;
                 candidates = StaticMemberCompletion.complete(type, cc.completable);
                 for (StaticMemberCompletion.Candidate candidate : candidates)
                     staticTrace("candidate=" + candidate.name);
             } catch (RuntimeException | LinkageError ex) {
                 logger.log(Level.FINE, "Static completion unavailable; using legacy", ex);
-                if (Boolean.getBoolean("staticCompletions.trace")) ex.printStackTrace(System.err);
+                if (Boolean.getBoolean("autoplot.staticCompletions.trace")) ex.printStackTrace(System.err);
                 return 0;
             }
             for (StaticMemberCompletion.Candidate c : candidates) {
@@ -372,11 +407,11 @@ public class JythonCompletionTask implements CompletionTask {
                 rs.addItem(new DefaultCompletionItem(c.name, cc.completable.length(),
                             c.name + args, label, getLinkForJavaSignature(signature), JAVAMETHOD_SORT, icon));
             }
-            return candidates.size();
+            return candidates.size() + pythonCount;
         }
 
     private int queryMethods(CompletionContext cc, CompletionResultSet rs) throws BadLocationException {
-        if (Boolean.getBoolean("staticCompletions")) {
+        if (Boolean.getBoolean("autoplot.staticCompletions")) {
             int count = queryMethodsStatic(cc, rs);
             if (count > 0) return count;
             staticTrace("no static candidates; falling back to legacy");
@@ -961,7 +996,7 @@ public class JythonCompletionTask implements CompletionTask {
      * @return subset sufficient to provide completions
      */
     private String sanitizeLeaveImports( String src ) {
-        if (Boolean.getBoolean("staticCompletions")) {
+        if (Boolean.getBoolean("autoplot.staticCompletions")) {
             return SimplifyScriptSupport.simplifyScriptToCompletionsStatic(
                     editor.getText(), editor.getCaretPosition(), src);
         }
@@ -1013,7 +1048,7 @@ public class JythonCompletionTask implements CompletionTask {
     
     private Map<String, Class<?>> queryFunctionLocals(CompletionContext cc,
             CompletionResultSet rs) throws BadLocationException {
-        if (!Boolean.getBoolean("staticCompletions")) return Collections.emptyMap();
+        if (!Boolean.getBoolean("autoplot.staticCompletions")) return Collections.emptyMap();
         Map<String, Class<?>> names;
         try {
             StaticCompletionSource prepared = StaticCompletionSource.prepare(
@@ -1460,16 +1495,13 @@ public class JythonCompletionTask implements CompletionTask {
      */
     private static String hideJavaPaths( String label ) {
         StringBuffer build= new StringBuffer();
-        Pattern p= Pattern.compile("(org.das2.qds.QDataSet|org.autoplot.dom.DomNode|java.lang.String|java.lang.Object|org.das2.util.monitor.ProgressMonitor|org.das2.datum.DatumRange|org.das2.datum.Datum)");
+        Pattern p= Pattern.compile("(org.das2.qds.QDataSet|java.lang.String|java.lang.Object|org.das2.util.monitor.ProgressMonitor|org.das2.datum.DatumRange|org.das2.datum.Datum)");
         Matcher m= p.matcher(label);
         while ( m.find() ) {
             String s= m.group(1);
             switch (s) {
                 case "org.das2.qds.QDataSet":
                     m.appendReplacement(build,"QDataSet");
-                    break;
-                case "org.autoplot.dom.DomNode":
-                    m.appendReplacement(build,"DomNode");
                     break;
                 case "java.lang.String":
                     m.appendReplacement(build,"String");
