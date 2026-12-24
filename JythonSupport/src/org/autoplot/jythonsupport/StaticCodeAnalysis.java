@@ -517,8 +517,32 @@ public class StaticCodeAnalysis {
             return null;
         }
 
+        void checkConstraintKeys(Call call) {
+            if (enumMarker == null || !enumReplaceWhole || flow.dynamic || flow.externalNamespace
+                    || !(call.func instanceof Name) || !"getParam".equals(((Name) call.func).id)
+                    || !unshadowed("getParam") || !simpleCall(call) || call.args.length != 4
+                    || !(call.args[3] instanceof Dict)) return;
+            Dict dict = (Dict) call.args[3];
+            for (exprType key : dict.keys) {
+                if (!(key instanceof Str)) continue;
+                String value = ((Str) key).s;
+                int marker = value.indexOf(enumMarker);
+                if (marker < 0) continue;
+                List<String> choices = new ArrayList<>(Arrays.asList("min", "max", "values", "examples", "labels", "regex", "glob", "format"));
+                if (call.args[0] instanceof Str && "timerange".equals(((Str) call.args[0]).s)) {
+                    choices.add("minWidth");
+                    choices.add("maxWidth");
+                }
+                for (exprType other : dict.keys) {
+                    if (other != key && other instanceof Str) choices.remove(((Str) other).s);
+                }
+                checkAllowed(key, choices);
+            }
+        }
+
         @Override
         public Object visitCall(Call n) throws Exception {
+            checkConstraintKeys(n);
             List<String> allowed = allowedStrings(n);
             if (allowed != null) checkAllowed(n.args[1], allowed);
                 if (collectCalls && (!scope.function || collectNestedCalls) && !flow.dynamic && flow.reachable
@@ -2042,6 +2066,19 @@ public class StaticCodeAnalysis {
     /** Whole-value choices, preceded by lengths to the left and right of the caret. */
     public static List<String> getAllowedValueReplacements(String script, int caret, boolean appContext) {
         return queryAllowedValues(script, caret, appContext, true);
+    }
+
+    /** Choices for an empty dictionary entry. */
+    public static List<String> getConstraintKeyInsertions(String script, int caret, boolean appContext) {
+        if (caret < 0 || caret > script.length()) return Collections.emptyList();
+        int left = caret, right = caret;
+        while (left > 0 && Character.isWhitespace(script.charAt(left - 1))) left--;
+        while (right < script.length() && Character.isWhitespace(script.charAt(right))) right++;
+        if (left == 0 || right == script.length() || "{,".indexOf(script.charAt(left - 1)) < 0
+                || "},".indexOf(script.charAt(right)) < 0) return Collections.emptyList();
+        String repaired = script.substring(0, caret) + "'': None" + script.substring(caret);
+        List<String> choices = getAllowedValueReplacements(repaired, caret + 1, appContext);
+        return choices.isEmpty() ? choices : choices.subList(2, choices.size());
     }
 
     private static List<String> queryAllowedValues(String script, int caret, boolean appContext,

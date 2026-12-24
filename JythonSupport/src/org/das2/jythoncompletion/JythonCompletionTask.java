@@ -82,6 +82,22 @@ import org.python.core.PyReflectedField;
  */
 public class JythonCompletionTask implements CompletionTask {
 
+    private static String constraintDescription(String key) {
+        switch (key) {
+            case "min": return "Minimum permitted value or lower time range bound.";
+            case "max": return "Maximum permitted value or upper time range bound.";
+            case "values": return "List of permitted values.";
+            case "examples": return "Suggested values for an editable drop-down; other values are permitted.";
+            case "labels": return "Display labels, one for each entry in values, in the same order.";
+            case "regex": return "Regular expression matched against the value.";
+            case "glob": return "Glob pattern matched against the value.";
+            case "format": return "Time parser ($) or floating-point format (%).";
+            case "minWidth": return "Minimum timerange duration, e.g. P1D.";
+            case "maxWidth": return "Maximum timerange duration, e.g. P1D.";
+            default: return key;
+        }
+    }
+
     private static final Logger logger= LoggerManager.getLogger("jython.editor.completion");
             
     private static final ImageIcon LOCALVARICON= new ImageIcon( JythonCompletionTask.class.getResource("ui/localVariable.png") );
@@ -165,8 +181,15 @@ public class JythonCompletionTask implements CompletionTask {
                         if (!declarations.isEmpty()) return;
                     }
                     // Enumerated strings take precedence over resource completions.
-                    if (before.indexOf('\'') >= 0 || before.indexOf('"') >= 0) {
+                    if (before.indexOf('\'') >= 0 || before.indexOf('"') >= 0 || before.trim().endsWith("{") || before.trim().endsWith(",") || before.trim().isEmpty()) {
                         String source = editor.getDocument().getText(0, editor.getDocument().getLength());
+                        List<String> insertions = org.autoplot.jythonsupport.StaticCodeAnalysis
+                                .getConstraintKeyInsertions(source, caret, true);
+                        for (String key : insertions) {
+                            String entry = "'" + key + "': ";
+                            arg0.addItem(new DefaultCompletionItem(key, 0, entry, key, "inline:<html>" + constraintDescription(key) + "</html>"));
+                        }
+                        if (!insertions.isEmpty()) return;
                         List<String> choices = org.autoplot.jythonsupport.StaticCodeAnalysis
                                 .getAllowedValueReplacements(source, caret, true);
                         if (!choices.isEmpty()) {
