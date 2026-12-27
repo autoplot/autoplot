@@ -3,6 +3,7 @@ package org.autoplot.util;
 
 import java.awt.Component;
 import java.text.ParseException;
+import java.util.Locale;
 import javax.swing.JOptionPane;
 import org.das2.graph.DasDevicePosition;
 import org.das2.util.StringSchemeEditor;
@@ -389,9 +390,9 @@ public class LayoutStringSchemeEditor extends javax.swing.JPanel implements Stri
         try {            
             double[] dd= DasDevicePosition.parseLayoutStr(ss[0]);
             if ( dd[0]!=0 || ( dd[1]==0 && dd[2]==0 ) ) {
-                topLeftPercent.setText(String.format("%.2f",dd[0]*100));
+                topLeftPercent.setText(String.format(Locale.US, "%.2f",dd[0]*100));
             }
-            if (dd[1]!=0 ) topLeftEms.setText(String.format("%.1f",dd[1]));
+            if (dd[1]!=0 ) topLeftEms.setText(String.format(Locale.US, "%.1f",dd[1]));
             if (dd[2]!=0 ) topLeftPx.setText(String.format("%d",(int)dd[2]));
         } catch (ParseException ex) {
             
@@ -400,10 +401,10 @@ public class LayoutStringSchemeEditor extends javax.swing.JPanel implements Stri
             try {
                 double[] dd= DasDevicePosition.parseLayoutStr(ss[1]);
                 if ( dd[0]!=0 || ( dd[1]==0 && dd[2]==0 ) ) {
-                    bottomRightPercent.setText(String.format("%.2f",dd[0]*100));
+                    bottomRightPercent.setText(String.format(Locale.US, "%.2f",dd[0]*100));
                 }
-                if (dd[1]!=0 ) bottomRightEms.setText(String.format("%.1f",dd[1]));
-                if (dd[2]!=0 ) bottomRightPx.setText(String.format("%d",(int)dd[2]));
+                if (dd[1]!=0 ) bottomRightEms.setText(String.format(Locale.US, "%.1f",dd[1]));
+                if (dd[2]!=0 ) bottomRightPx.setText(String.format(Locale.US, "%d",(int)dd[2]));
             } catch (ParseException ex) {
 
             }
