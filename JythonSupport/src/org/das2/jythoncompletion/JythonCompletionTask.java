@@ -178,18 +178,21 @@ public class JythonCompletionTask implements CompletionTask {
                             arg0.addItem(new DefaultCompletionItem(declaration, prefix.length(),
                                     declaration, declaration, null));
                         }
-                        if (!declarations.isEmpty()) return;
+                        return;
                     }
+                    if (before.matches("[ \t]*class[ \t]+([a-zA-Z_][a-zA-Z_0-9]*)?")) return;
                     // Enumerated strings take precedence over resource completions.
                     if (before.indexOf('\'') >= 0 || before.indexOf('"') >= 0 || before.trim().endsWith("{") || before.trim().endsWith(",") || before.trim().isEmpty()) {
                         String source = editor.getDocument().getText(0, editor.getDocument().getLength());
                         List<String> insertions = org.autoplot.jythonsupport.StaticCodeAnalysis
-                                .getConstraintKeyInsertions(source, caret, true);
-                        for (String key : insertions) {
-                            String entry = "'" + key + "': ";
-                            arg0.addItem(new DefaultCompletionItem(key, 0, entry, key, "inline:<html>" + constraintDescription(key) + "</html>"));
+                                .queryConstraintKeyInsertions(source, caret, true);
+                        if (insertions != null) {
+                            for (String key : insertions) {
+                                String entry = "'" + key + "': ";
+                                arg0.addItem(new DefaultCompletionItem(entry, 0, entry, entry, "inline:<html>" + constraintDescription(key) + "</html>"));
+                            }
+                            return;
                         }
-                        if (!insertions.isEmpty()) return;
                         List<String> choices = org.autoplot.jythonsupport.StaticCodeAnalysis
                                 .getAllowedValueReplacements(source, caret, true);
                         if (!choices.isEmpty()) {

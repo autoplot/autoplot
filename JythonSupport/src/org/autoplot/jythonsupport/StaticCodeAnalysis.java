@@ -2070,15 +2070,21 @@ public class StaticCodeAnalysis {
 
     /** Choices for an empty dictionary entry. */
     public static List<String> getConstraintKeyInsertions(String script, int caret, boolean appContext) {
-        if (caret < 0 || caret > script.length()) return Collections.emptyList();
+        List<String> choices = queryConstraintKeyInsertions(script, caret, appContext);
+        return choices == null ? Collections.emptyList() : choices;
+    }
+
+    /** Null means not a recognized key position; an empty list is an exclusive context. */
+    public static List<String> queryConstraintKeyInsertions(String script, int caret, boolean appContext) {
+        if (caret < 0 || caret > script.length()) return null;
         int left = caret, right = caret;
         while (left > 0 && Character.isWhitespace(script.charAt(left - 1))) left--;
         while (right < script.length() && Character.isWhitespace(script.charAt(right))) right++;
         if (left == 0 || right == script.length() || "{,".indexOf(script.charAt(left - 1)) < 0
-                || "},".indexOf(script.charAt(right)) < 0) return Collections.emptyList();
+                || "},".indexOf(script.charAt(right)) < 0) return null;
         String repaired = script.substring(0, caret) + "'': None" + script.substring(caret);
         List<String> choices = getAllowedValueReplacements(repaired, caret + 1, appContext);
-        return choices.isEmpty() ? choices : choices.subList(2, choices.size());
+        return choices.isEmpty() ? null : choices.subList(2, choices.size());
     }
 
     private static List<String> queryAllowedValues(String script, int caret, boolean appContext,
