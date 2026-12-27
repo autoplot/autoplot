@@ -384,7 +384,7 @@ public class EditorTextPane extends JEditorPane {
         int caret = hasSelection ? source.length() : this.getCaretPosition();
         String prefix = source.substring(0, caret);
         try {
-            String scriptPrime = Boolean.getBoolean("autoplot.staticCompletions")
+            String scriptPrime = "true".equals(System.getProperty("staticCompletions","true"))
                 ? SimplifyScriptSupport.simplifyScriptToCompletionsStatic(source, caret, prefix)
                 : SimplifyScriptSupport.simplifyScriptToCompletionsLegacy(prefix);
             showInCompletionsEditorPane( scriptPrime, "Completions");
