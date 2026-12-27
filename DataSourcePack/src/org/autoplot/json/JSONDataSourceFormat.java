@@ -1,7 +1,4 @@
-/*
- * Click nbfs://nbhost/SystemFileSystem/Templates/Licenses/license-default.txt to change this license
- * Click nbfs://nbhost/SystemFileSystem/Templates/Classes/Class.java to edit this template
- */
+
 package org.autoplot.json;
 
 import java.io.BufferedWriter;
@@ -10,6 +7,7 @@ import java.io.FileWriter;
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.text.ParseException;
+import java.util.Locale;
 import java.util.Map;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -65,7 +63,7 @@ public class JSONDataSourceFormat extends AbstractDataSourceFormat {
                         return "fill";
                     } else {
                         if ( sformat!=null && sformat.startsWith("%") ) {
-                            return String.format( sformat, datum.doubleValue(tu) );
+                            return String.format( Locale.US, sformat, datum.doubleValue(tu) );
                         } else {
                             return String.valueOf( datum.doubleValue(tu) );
                         }
