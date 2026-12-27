@@ -181,6 +181,18 @@ public class JythonCompletionTask implements CompletionTask {
                         return;
                     }
                     if (before.matches("[ \t]*class[ \t]+([a-zA-Z_][a-zA-Z_0-9]*)?")) return;
+                    List<String> classBody = org.autoplot.jythonsupport.StaticCodeAnalysis
+                            .queryClassBodyCompletions(editor.getText(), caret);
+                    if (classBody != null) {
+                        int prefixLength = before.trim().length();
+                        for (String entry : classBody) {
+                            String description = entry.equals("def ") ? "Define a method"
+                                    : "Class documentation (docstring)";
+                            arg0.addItem(new DefaultCompletionItem(entry, prefixLength,
+                                    entry, entry, "inline:<html>" + description + "</html>"));
+                        }
+                        return;
+                    }
                     // Enumerated strings take precedence over resource completions.
                     if (before.indexOf('\'') >= 0 || before.indexOf('"') >= 0 || before.trim().endsWith("{") || before.trim().endsWith(",") || before.trim().isEmpty()) {
                         String source = editor.getDocument().getText(0, editor.getDocument().getLength());

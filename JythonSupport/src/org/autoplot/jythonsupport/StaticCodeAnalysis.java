@@ -1990,6 +1990,59 @@ public class StaticCodeAnalysis {
         return Collections.emptyMap();
     }
 
+    /**
+     * Completion policy at the start of a direct class-suite statement.
+     * Returns null outside this context, or a (possibly empty) exclusive list.
+     * A repaired pass identifies the actual AST scope without running user code.
+     */
+    public static List<String> queryClassBodyCompletions(String script, int caret) {
+        if (caret < 0 || caret > script.length()) return null;
+        int start = script.lastIndexOf('\n', caret - 1) + 1;
+        java.util.regex.Matcher match = java.util.regex.Pattern.compile(
+                "([ \t]+)([a-zA-Z_][a-zA-Z_0-9]*)?").matcher(script.substring(start, caret));
+        if (!match.matches()) return null;
+        int end = script.indexOf('\n', caret);
+        if (end < 0) end = script.length();
+        if (!script.substring(caret, end).trim().isEmpty()) return null;
+
+        final String prefix = match.group(2) == null ? "" : match.group(2);
+        final int line = script.substring(0, start).split("\n", -1).length;
+        String head = script.substring(0, start) + match.group(1) + "pass";
+        // Prefer the complete document. Recover when later editing is incomplete.
+        for (String repaired : new String[]{head + script.substring(end), head + "\n"}) {
+            final List<String> choices = new ArrayList<>();
+            final boolean[] found = {false};
+            try {
+                Module module = (Module) org.python.core.parser.parse(repaired, "exec");
+                new Walker() {
+                    @Override
+                    public Object visitClassDef(ClassDef n) throws Exception {
+                        for (int i = 0; i < n.body.length; i++) {
+                            stmtType stmt = n.body[i];
+                            if (stmt instanceof Pass && stmt.beginLine == line) {
+                                found[0] = true;
+                                if ("def".startsWith(prefix)) choices.add("def ");
+                                // A docstring belongs before every other class statement.
+                                if (prefix.isEmpty() && i == 0
+                                        && !(n.body.length > 1 && n.body[1] instanceof Expr
+                                        && ((Expr) n.body[1]).value instanceof Str)) {
+                                    choices.add("\"\"\"");
+                                }
+                                return null;
+                            }
+                        }
+                        walk(n.body);
+                        return null;
+                    }
+                }.walk(module.body);
+                return found[0] ? choices : null;
+            } catch (Exception | LinkageError ex) {
+                // A later syntax error may be unrelated to the caret.
+            }
+        }
+        return null;
+    }
+
     /** Suggest inherited Java method declarations at an incomplete def header. */
     public static List<String> getOverrideCompletions(String script, int caret, boolean appContext) {
         if (caret < 0 || caret > script.length()) return Collections.emptyList();
