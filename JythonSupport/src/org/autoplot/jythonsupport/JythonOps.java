@@ -10,6 +10,7 @@ import java.text.ParseException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -618,7 +619,7 @@ public class JythonOps {
                 v = TimeParser.create(spec).format( Ops.datumRange(v).min() );
             } else if ( spec.charAt(0)=='%' ) {
                 if ( v instanceof Double ) { // allow format to limit resolution
-                    String s= String.format( spec, v );
+                    String s= String.format( Locale.US, spec, v );
                     v = Double.parseDouble( s );
                 }
             }
