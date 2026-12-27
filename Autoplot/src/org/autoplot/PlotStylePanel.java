@@ -160,9 +160,9 @@ public final class PlotStylePanel extends javax.swing.JPanel {
                 case 0:
                     return String.valueOf(s);
                 case 1:
-                    return String.format( "%.2f", s.doubleValue()/72. );
+                    return String.format( Locale.US, "%.2f", s.doubleValue()/72. );
                 case 2:
-                    return String.format( "%.3f", s.doubleValue()/72.*2.54 );
+                    return String.format( Locale.US, "%.3f", s.doubleValue()/72.*2.54 );
                 default:
                     throw new IllegalArgumentException("bad value for unitsCB");
             }
@@ -740,12 +740,12 @@ public final class PlotStylePanel extends javax.swing.JPanel {
                 heightTextField.setText(String.valueOf(hpixels));
                 break;
             case 1:
-                widthTextField.setText( String.format("%.2f",wpixels/72.) );
-                heightTextField.setText( String.format("%.2f", hpixels/72.) );
+                widthTextField.setText( String.format(Locale.US, "%.2f",wpixels/72.) );
+                heightTextField.setText( String.format(Locale.US, "%.2f", hpixels/72.) );
                 break;
             case 2:
-                widthTextField.setText( String.format("%.3f", wpixels / 72. * 2.54) );
-                heightTextField.setText( String.format("%.3f", hpixels / 72. * 2.54) );
+                widthTextField.setText( String.format(Locale.US, "%.3f", wpixels / 72. * 2.54) );
+                heightTextField.setText( String.format(Locale.US, "%.3f", hpixels / 72. * 2.54) );
                 break;
             default:
                 throw new IllegalArgumentException("bad value for unitsCB");
