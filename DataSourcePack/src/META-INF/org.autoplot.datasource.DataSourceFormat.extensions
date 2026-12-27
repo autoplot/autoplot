@@ -3,3 +3,4 @@ org.autoplot.das2Stream.Das2StreamDataSourceFormat d2s
 org.autoplot.das2Stream.QStreamDataSourceFormat qds
 org.autoplot.csv.CsvDataSourceFormat csv
 org.autoplot.html.HtmlTableFormat htm html
+org.autoplot.json.JSONDataSourceFormat jsonl
