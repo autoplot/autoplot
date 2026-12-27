@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import org.das2.datum.Datum;
 import org.das2.datum.EnumerationUnits;
@@ -89,7 +90,7 @@ public class AsciiTableDataSourceFormat extends AbstractDataSourceFormat {
                         return "fill";
                     } else {
                         if ( sformat!=null && sformat.startsWith("%") ) {
-                            return String.format( sformat, datum.doubleValue(tu) );
+                            return String.format( Locale.US, sformat, datum.doubleValue(tu) );
                         } else {
                             return String.valueOf( datum.doubleValue(tu) );
                         }

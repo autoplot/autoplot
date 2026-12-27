@@ -7,6 +7,7 @@ import java.io.FileWriter;
 import java.text.ParseException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -66,7 +67,7 @@ public class CsvDataSourceFormat extends AbstractDataSourceFormat {
                         return "fill";
                     } else {
                         if ( sformat!=null && sformat.startsWith("%") ) {
-                            return String.format( sformat, datum.doubleValue(tu) );
+                            return String.format( Locale.US, sformat, datum.doubleValue(tu) );
                         } else {
                             return String.valueOf( datum.doubleValue(tu) );
                         }
