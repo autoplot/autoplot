@@ -25,6 +25,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -1177,16 +1178,16 @@ public class ApplicationController extends DomNodeController implements RunLater
                         String anchorOffset;
                         switch (annotation.getAnchorPosition()) {
                             case NE:
-                                anchorOffset = String.format( "%fem,%fem", -1*(rx-ix)/em, (ry-iy)/em );
+                                anchorOffset = String.format( Locale.US, "%fem,%fem", -1*(rx-ix)/em, (ry-iy)/em );
                                 break;
                             case NW:
-                                anchorOffset = String.format( "%fem,%fem", (rx-ix)/em, (ry-iy)/em );
+                                anchorOffset = String.format( Locale.US, "%fem,%fem", (rx-ix)/em, (ry-iy)/em );
                                 break;
                             case SW:
-                                anchorOffset = String.format( "%fem,%fem", (rx-ix)/em, -1*(ry-iy)/em );
+                                anchorOffset = String.format( Locale.US, "%fem,%fem", (rx-ix)/em, -1*(ry-iy)/em );
                                 break;
                             case SE:
-                                anchorOffset = String.format( "%fem,%fem", -1*(rx-ix)/em, -1*(ry-iy)/em );
+                                anchorOffset = String.format( Locale.US, "%fem,%fem", -1*(rx-ix)/em, -1*(ry-iy)/em );
                                 break;
                             default:
                                 anchorOffset = annotation.getAnchorOffset();
