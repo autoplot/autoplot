@@ -200,6 +200,74 @@ public class JythonCompletionTask implements CompletionTask {
         return CompletionSupport.getCompletionContext(line, offset, 0, 0, offset);
     }
 
+    private boolean queryIncompleteEnum(String before, int caret,
+            CompletionResultSet rs) throws BadLocationException {
+
+        Matcher m = Pattern.compile(
+                "([ \\t]*)(?:if|elif|while)\\s+"
+                + "[A-Za-z_][A-Za-z_0-9]*\\s*(?:==|!=)\\s*"
+                + "(?:(['\"])([A-Za-z0-9_. /:+-]*))?"
+        ).matcher(before);
+
+        if (!m.matches()) return false;
+
+        String source = editor.getDocument().getText(
+                0, editor.getDocument().getLength());
+
+        int end = source.indexOf('\n', caret);
+        if (end < 0) end = source.length();
+
+        String quote = m.group(2);
+        String prefix = m.group(3) == null ? "" : m.group(3);
+        String suffix = source.substring(caret, end).trim();
+
+        boolean hasClosingQuote =
+                quote != null && suffix.startsWith(quote);
+
+        if (hasClosingQuote) {
+            suffix = suffix.substring(1).trim();
+        }
+
+        if (!suffix.isEmpty() && !suffix.equals(":")) {
+            return false;
+        }
+
+        String opening = quote == null ? "'" : "";
+        String closing = quote == null ? "'" : quote;
+
+        // Determine whether a suitable suite already follows.
+        Matcher next = Pattern.compile("(?m)^([ \\t]*)[^\\s#]")
+                .matcher(source.substring(end));
+
+        boolean hasSuite = next.find()
+                && next.group(1).length() > m.group(1).length();
+
+        String repaired = source.substring(0, caret)
+                + opening + closing
+                + (hasSuite ? ":" : ": pass")
+                + source.substring(end);
+
+        List<String> choices =
+                StaticCodeAnalysis.getAllowedValueReplacements(
+                        repaired, caret + opening.length(), true);
+
+        if (choices.size() < 2) return false;
+
+        staticTrace("Route: incomplete enumerated comparison");
+
+        for (String value : choices.subList(2, choices.size())) {
+            if (!value.matches("[A-Za-z0-9_. /:+-]*")) continue;
+
+            String entry = opening + value
+                    + (hasClosingQuote ? "" : closing);
+
+            addStaticItem(rs, new DefaultCompletionItem(
+                    entry, prefix.length(), entry, entry, null));
+        }
+
+        return true;
+    }    
+
     @Override
     public void query(CompletionResultSet arg0) throws PyException {
         try {
@@ -242,6 +310,8 @@ public class JythonCompletionTask implements CompletionTask {
                         }
                         return;
                     }
+                    if (queryIncompleteEnum(before, caret, arg0)) return;
+                    
                     // Enumerated strings take precedence over resource completions.
                     if (before.indexOf('\'') >= 0 || before.indexOf('"') >= 0 || before.trim().endsWith("{") || before.trim().endsWith(",") || before.trim().isEmpty()) {
                         String source = editor.getDocument().getText(0, editor.getDocument().getLength());
