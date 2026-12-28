@@ -161,30 +161,50 @@ public class JSONDataSourceFormat extends AbstractDataSourceFormat {
             } catch ( IOException ex ) {
                 
             }
+        } else if ( data.rank()==2 ) {
+            try {
+                formatDataRank2( new PrintWriter( new FileWriter( outFile ) ), data, mon );
+            } catch ( IOException ex ) {
+                
+            }
         }
     }
 
+    private static String format( DatumFormatter df, Datum d, Units u, boolean str ) {        
+        if ( str ) {
+            return '"' + df.format(d,u) + '"';
+        } else {
+            return df.format(d,u);
+        }
+    }
+    
     public void formatDataRank1( PrintWriter writer, QDataSet data, ProgressMonitor mon) throws Exception {
         Units u= SemanticOps.getUnits(data);
         DatumFormatter df= getDataFormatter( data );
         QDataSet dep0= (QDataSet) data.property( QDataSet.DEPEND_0 );
         if ( dep0==null ) {
+            boolean useStr= UnitsUtil.isRatioMeasurement(u);
             for ( int i=0; i<data.length(); i++ ) {
                 writer.write("[");
-                writer.write(df.format(u.createDatum(data.value(i)),u));
+                writer.write(format(df,u.createDatum(data.value(i)),u,useStr));
                 writer.println("]");
             }
         } else {
             DatumFormatter depf= getDataFormatter(dep0);
             Units depu= SemanticOps.getUnits(dep0);
+            boolean dep0UseStr= UnitsUtil.isNominalMeasurement(depu) || UnitsUtil.isTimeLocation(depu);
+            boolean useStr= UnitsUtil.isNominalMeasurement(u) || UnitsUtil.isTimeLocation(u);
             for ( int i=0; i<data.length(); i++ ) {
                 writer.write("[");
-                writer.write(depf.format(depu.createDatum(dep0.value(i)),depu));
+                Datum datum= depu.createDatum(dep0.value(i));
+                writer.write( format(depf,datum,depu,dep0UseStr) );
                 writer.write(",");
-                writer.write(df.format(u.createDatum(data.value(i)),u));
+                Datum d= u.createDatum(data.value(i));
+                writer.write( format(df,d,u,useStr) );
                 writer.println("]");
             }
         }
+        writer.close();
     }
     
     public void formatDataRank2( PrintWriter writer, QDataSet data, ProgressMonitor mon) throws Exception {
@@ -192,11 +212,12 @@ public class JSONDataSourceFormat extends AbstractDataSourceFormat {
         DatumFormatter df= getDataFormatter( data );
         QDataSet dep0= (QDataSet) data.property( QDataSet.DEPEND_0 );
         if ( dep0==null ) {
+            boolean useStr= UnitsUtil.isNominalMeasurement(u) || UnitsUtil.isTimeLocation(u);
             for ( int i=0; i<data.length(); i++ ) {
                 writer.write("[");
                 writer.write("[");
                 for ( int j=0; j<data.length(0); j++ ) {
-                    writer.write(df.format(u.createDatum(data.value(i)),u));
+                    writer.write(format(df,u.createDatum(data.value(i)),u,useStr));
                 }
                 writer.write("]");
                 writer.println("]");
@@ -204,18 +225,22 @@ public class JSONDataSourceFormat extends AbstractDataSourceFormat {
         } else {
             DatumFormatter depf= getDataFormatter(dep0);
             Units depu= SemanticOps.getUnits(dep0);
+            boolean dep0UseStr= UnitsUtil.isNominalMeasurement(depu) || UnitsUtil.isTimeLocation(depu);
+            boolean useStr= UnitsUtil.isNominalMeasurement(u) || UnitsUtil.isTimeLocation(u);
             for ( int i=0; i<data.length(); i++ ) {
                 writer.write("[");
-                writer.write(depf.format(depu.createDatum(dep0.value(i)),depu));
+                writer.write(format(depf,depu.createDatum(dep0.value(i)),depu,dep0UseStr));
                 writer.write(",");
                 writer.write("[");
                 for ( int j=0; j<data.length(0); j++ ) {
-                    writer.write(df.format(u.createDatum(data.value(i)),u));
+                    writer.write(format(df,u.createDatum(data.value(i,j)),u,useStr));
+                    
                 }
                 writer.write("]");
                 writer.println("]");
             }
         }
+        writer.close();
     }
     
     private DatumFormatter getDataFormatter( QDataSet ds ) {
