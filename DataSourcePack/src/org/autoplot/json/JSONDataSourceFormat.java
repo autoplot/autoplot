@@ -208,12 +208,15 @@ public class JSONDataSourceFormat extends AbstractDataSourceFormat {
     }
     
     public void formatDataRank2( PrintWriter writer, QDataSet data, ProgressMonitor mon) throws Exception {
+        mon.setTaskSize(data.length());
+        mon.started();
         Units u= SemanticOps.getUnits(data);
         DatumFormatter df= getDataFormatter( data );
         QDataSet dep0= (QDataSet) data.property( QDataSet.DEPEND_0 );
         if ( dep0==null ) {
             boolean useStr= UnitsUtil.isNominalMeasurement(u) || UnitsUtil.isTimeLocation(u);
             for ( int i=0; i<data.length(); i++ ) {
+                mon.setTaskProgress(i);
                 writer.write("[");
                 writer.write("[");
                 for ( int j=0; j<data.length(0); j++ ) {
@@ -228,19 +231,21 @@ public class JSONDataSourceFormat extends AbstractDataSourceFormat {
             boolean dep0UseStr= UnitsUtil.isNominalMeasurement(depu) || UnitsUtil.isTimeLocation(depu);
             boolean useStr= UnitsUtil.isNominalMeasurement(u) || UnitsUtil.isTimeLocation(u);
             for ( int i=0; i<data.length(); i++ ) {
+                mon.setTaskProgress(i);
                 writer.write("[");
                 writer.write(format(depf,depu.createDatum(dep0.value(i)),depu,dep0UseStr));
                 writer.write(",");
                 writer.write("[");
                 for ( int j=0; j<data.length(0); j++ ) {
+                    if ( j>0 ) writer.write(',');
                     writer.write(format(df,u.createDatum(data.value(i,j)),u,useStr));
-                    
                 }
                 writer.write("]");
                 writer.println("]");
             }
         }
         writer.close();
+        mon.finished();
     }
     
     private DatumFormatter getDataFormatter( QDataSet ds ) {
