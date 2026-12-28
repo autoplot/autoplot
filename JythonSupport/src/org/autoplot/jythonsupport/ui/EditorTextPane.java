@@ -56,6 +56,7 @@ import jsyntaxpane.actions.IndentAction;
 import org.autoplot.datasource.AutoplotSettings;
 import org.das2.DasApplication;
 import org.das2.components.propertyeditor.PropertyEditor;
+import org.das2.jythoncompletion.StaticCompletionSource;
 import org.das2.jythoncompletion.CompletionContext;
 import org.das2.jythoncompletion.CompletionSettings;
 import org.das2.jythoncompletion.CompletionSupport;
@@ -371,6 +372,8 @@ public class EditorTextPane extends JEditorPane {
             d.setTitle(label + " Peek Editor");
         }
         a.setText(scriptPrime);
+        a.setEditable(!"Static Completions".equals(label));
+        a.setCaretPosition(0);
         a.setFont( this.getFont() );
         
         d.setVisible(true);
@@ -384,10 +387,11 @@ public class EditorTextPane extends JEditorPane {
         int caret = hasSelection ? source.length() : this.getCaretPosition();
         String prefix = source.substring(0, caret);
         try {
-            String scriptPrime = "true".equals(System.getProperty("staticCompletions","true"))
-                ? SimplifyScriptSupport.simplifyScriptToCompletionsStatic(source, caret, prefix)
+            boolean staticEnabled = StaticCompletionSource.isEnabled();
+            String scriptPrime = staticEnabled
+                ? SimplifyScriptSupport.describeScriptToCompletions(source, caret)
                 : SimplifyScriptSupport.simplifyScriptToCompletionsLegacy(prefix);
-            showInCompletionsEditorPane( scriptPrime, "Completions");
+            showInCompletionsEditorPane(scriptPrime, staticEnabled ? "Static Completions" : "Completions");
         } catch ( NumberFormatException | PySyntaxError ex ) {
             logger.log( Level.WARNING, ex.getMessage(), ex );
             JOptionPane.showMessageDialog( this, ex.toString() );

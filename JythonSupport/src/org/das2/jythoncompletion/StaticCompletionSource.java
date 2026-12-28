@@ -3,6 +3,42 @@ package org.das2.jythoncompletion;
 /** Replace the unfinished caret line with a statement in the same lexical scope.
  * Earlier incomplete multiline statements are intentionally left to legacy recovery. */
 public final class StaticCompletionSource {
+    /** Preferred switch; accept the original experimental spelling as an alias.
+     * The preferred spelling wins over its alias; within each spelling,
+     * a system property wins over an environment variable.
+     */
+    public static boolean isEnabled() {
+        return Boolean.parseBoolean(setting("staticCompletions", "autoplot.staticCompletions"));
+    }
+
+    public static boolean isTraceEnabled() {
+        return Boolean.parseBoolean(setting("staticCompletions.trace", "autoplot.staticCompletions.trace"));
+    }
+
+    private static String setting(String preferred, String alias) {
+        String value = property(preferred);
+        if (value == null) value = environment(preferred);
+        if (value == null) value = property(alias);
+        if (value == null) value = environment(alias);
+        return value;
+    }
+
+    private static String property(String key) {
+        try {
+            return System.getProperty(key);
+        } catch (SecurityException ex) {
+            return null;
+        }
+    }
+
+    private static String environment(String key) {
+        try {
+            return System.getenv(key);
+        } catch (SecurityException ex) {
+            return null;
+        }
+    }
+
     public final String source;
     public final int line;
     private StaticCompletionSource(String source, int line) {

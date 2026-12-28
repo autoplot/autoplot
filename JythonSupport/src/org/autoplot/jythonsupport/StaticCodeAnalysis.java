@@ -1943,6 +1943,37 @@ public class StaticCodeAnalysis {
         return true;
     }
 
+    /** Optional, thread-local observer for the read-only completion inspector.
+     * Normal editor completion does not retain any source or trace.
+     */
+    private static final ThreadLocal<StringBuilder> COMPLETION_TRACE = new ThreadLocal<>();
+
+    public static StringBuilder setCompletionTrace(StringBuilder trace) {
+        StringBuilder previous = COMPLETION_TRACE.get();
+        if (trace == null) COMPLETION_TRACE.remove();
+        else COMPLETION_TRACE.set(trace);
+        return previous;
+    }
+
+    public static void traceCompletion(String message) {
+        StringBuilder trace = COMPLETION_TRACE.get();
+        if (trace == null) return;
+        for (String line : message.split("\n", -1)) trace.append("# ").append(line).append('\n');
+    }
+
+    private static void traceAcceptedSource(String candidate, int caretLine, int attempt) {
+        StringBuilder trace = COMPLETION_TRACE.get();
+        if (trace == null) return;
+        trace.append("# Accepted parser input (caret line ").append(caretLine)
+                .append(", recovery retries ").append(attempt).append("):\n");
+        String[] lines = candidate.split("\n", -1);
+        for (int i = 0; i < lines.length; i++) {
+            trace.append("# ").append(i + 1).append(i + 1 == caretLine ? " > | " : "   | ")
+                    .append(lines[i]).append('\n');
+        }
+        trace.append('\n');
+    }
+
     private static final class QueryComplete extends RuntimeException { }
 
     /**
@@ -1959,7 +1990,9 @@ public class StaticCodeAnalysis {
         int remaining = 0;
         for (int attempt = 0; ; attempt++) {
             try {
-                return (Module) org.python.core.parser.parse(candidate, "exec");
+                Module module = (Module) org.python.core.parser.parse(candidate, "exec");
+                traceAcceptedSource(candidate, caretLine, attempt);
+                return module;
             } catch (PySyntaxError ex) {
                 if (attempt >= 8) throw ex;
                 int errorLine = 0;
@@ -1970,6 +2003,7 @@ public class StaticCodeAnalysis {
                 } catch (RuntimeException invalidLocation) {
                     throw ex;
                 }
+                if (COMPLETION_TRACE.get() != null) traceCompletion("Parser rejected line " + errorLine);
                 if (errorLine <= caretLine) throw ex;
                 if (lines == null) {
                     lines = script.split("\n", -1);
@@ -1978,6 +2012,7 @@ public class StaticCodeAnalysis {
                 int keep = Math.min(remaining - 1, errorLine - 1);
                 if (keep < caretLine) throw ex;
                 remaining = keep;
+                if (COMPLETION_TRACE.get() != null) traceCompletion("Discarding lines after " + keep + " from the analysis copy");
                 candidate = String.join("\n", Arrays.copyOf(lines, remaining)) + "\n";
             }
         }
@@ -1991,6 +2026,8 @@ public class StaticCodeAnalysis {
     }
 
     private static Module prepareCompletion(Analyzer target, ScriptEnvironment env, String script) throws Exception {
+        if (COMPLETION_TRACE.get() != null) traceCompletion(target.queryLocalNames
+                ? "Local-name/type inventory" : "Expression type or Python instance members");
         Module module = parseCompletionModule(script, target.queryLine);
         Analyzer evidence = analyzer(env, null);
         evidence.collectCalls = true;
@@ -2051,6 +2088,7 @@ public class StaticCodeAnalysis {
             final List<String> choices = new ArrayList<>();
             final boolean[] found = {false};
             try {
+                traceCompletion("Checking direct class-body scope (pass placeholder)");
                 Module module = parseCompletionModule(repaired, line);
                 new Walker() {
                     @Override
@@ -2099,6 +2137,7 @@ public class StaticCodeAnalysis {
         a.queryLine = script.substring(0, start).split("\n", -1).length;
         a.queryColumn = 1;
         try {
+            traceCompletion("Inherited Java method declarations (pass placeholder)");
             a.run(parseCompletionModule(repaired, a.queryLine));
         } catch (QueryComplete done) {
             List<String> matches = new ArrayList<>();
@@ -2188,6 +2227,7 @@ public class StaticCodeAnalysis {
         try {
             String marked = script.substring(0, caret) + marker + script.substring(caret);
             int caretLine = script.substring(0, caret).split("\n", -1).length;
+            traceCompletion("String enumeration/constraint query (artificial caret marker)");
             a.run(parseCompletionModule(marked, caretLine));
         } catch (QueryComplete done) {
             List<String> result = new ArrayList<>();

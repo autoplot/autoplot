@@ -12,6 +12,7 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.das2.jythoncompletion.StaticCompletionSource;
 import org.das2.jythoncompletion.JythonCompletionTask;
 import org.das2.qds.QDataSet;
 import org.das2.qds.ops.Ops;
@@ -380,10 +381,23 @@ public class SimplifyScriptSupport {
      * @see JythonUtil#simplifyScriptToGetParams(java.lang.String, boolean)
      */
     public static String simplifyScriptToCompletions(String script) throws PySyntaxError {
-        if (Boolean.getBoolean("autoplot.staticCompletions")) {
+        if (StaticCompletionSource.isEnabled()) {
             return simplifyScriptToCompletionsStatic(script, script.length(), script);
         }
         return simplifyScriptToCompletionsLegacy(script);
+    }
+
+    /**
+     * Read-only diagnostic companion to simplifyScriptToCompletionsStatic.
+     * The latter is executable legacy setup; this is a transcript of the
+     * static dispatch and exact accepted analysis source, not interpreter input.
+     */
+    public static String describeScriptToCompletions(String script, int caret) {
+        if (caret < 0 || caret > script.length()) throw new IllegalArgumentException("Invalid caret");
+        javax.swing.JTextPane copy = new javax.swing.JTextPane();
+        copy.setText(script);
+        copy.setCaretPosition(caret);
+        return JythonCompletionTask.describeStaticCompletion(copy);
     }
 
     /** Use the complete source for inference, but execute only the legacy safe prefix.

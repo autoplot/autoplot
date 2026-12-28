@@ -62,6 +62,7 @@ import org.autoplot.jythonsupport.JythonOps;
 import org.autoplot.jythonsupport.JythonRefactory;
 import org.autoplot.jythonsupport.JythonToJavaConverter;
 import org.autoplot.jythonsupport.SimplifyScriptSupport;
+import org.autoplot.jythonsupport.StaticCodeAnalysis;
 import org.autoplot.jythonsupport.ui.EditorTextPane;
 import org.autoplot.jythonsupport.ui.ScriptPanelSupport;
 import org.das2.graph.GraphUtil;
@@ -156,13 +157,56 @@ public class JythonCompletionTask implements CompletionTask {
         }
     }
 
+    /** Non-null only for a synthetic, synchronous static-only inspection. */
+    private StringBuilder inspection;
+
+    /**
+     * Replay the actual static dispatch on a private text component. No
+     * legacy interpreter, filesystem, URI or documentation lookup is invoked.
+     */
+    public static String describeStaticCompletion(JTextComponent component) {
+        JythonCompletionTask task = new JythonCompletionTask(component);
+        task.inspection = new StringBuilder("# Static completions inspection (not executable code)\n"
+                + "# Static dispatch only: no legacy execution or resource lookup.\n"
+                + "# > marks the caret line in accepted parser inputs.\n"
+                + "# Legacy contexts are classified by text only; their providers are not run.\n\n");
+        StringBuilder previous = StaticCodeAnalysis.setCompletionTrace(task.inspection);
+        try {
+            task.query(null);
+        } catch (RuntimeException | LinkageError ex) {
+            StaticCodeAnalysis.traceCompletion("Inspection failed: " + ex);
+        } finally {
+            StaticCodeAnalysis.setCompletionTrace(previous);
+        }
+        return task.inspection.toString();
+    }
+
+    private void addStaticItem(CompletionResultSet rs, DefaultCompletionItem item) {
+        if (inspection != null) StaticCodeAnalysis.traceCompletion("Completion: " + item.getComplete());
+        if (rs != null) rs.addItem(item);
+    }
+
+    private CompletionContext completionContext() throws BadLocationException {
+        if (inspection == null) return CompletionSupport.getCompletionContext(editor);
+        // The old component-based context detector can initialize a Java class
+        // while checking subclasses. Inspect only the text instead.
+        int caret = editor.getCaretPosition();
+        javax.swing.text.Element root = editor.getDocument().getDefaultRootElement();
+        javax.swing.text.Element row = root.getElement(root.getElementIndex(caret));
+        int start = row.getStartOffset();
+        int end = Math.min(row.getEndOffset(), editor.getDocument().getLength());
+        String line = editor.getText(start, end - start);
+        int offset = caret - start;
+        return CompletionSupport.getCompletionContext(line, offset, 0, 0, offset);
+    }
+
     @Override
     public void query(CompletionResultSet arg0) throws PyException {
         try {
-            JythonCompletionProvider.getInstance().setMessage("busy: getting completions");
+            if (inspection == null) JythonCompletionProvider.getInstance().setMessage("busy: getting completions");
             //HERE is a nice place for a breakpoint
                 CompletionContext cc = null;
-                if ("true".equals(System.getProperty("staticCompletions","true"))) {
+                if (inspection != null || StaticCompletionSource.isEnabled()) {
                     int caret = editor.getCaretPosition();
                     int row = editor.getDocument().getDefaultRootElement()
                             .getElement(editor.getDocument().getDefaultRootElement().getElementIndex(caret))
@@ -171,24 +215,29 @@ public class JythonCompletionTask implements CompletionTask {
                     java.util.regex.Matcher definition = java.util.regex.Pattern.compile(
                             "[ \t]*def[ \t]+([a-zA-Z_][a-zA-Z_0-9]*)?").matcher(before);
                     if (definition.matches()) {
+                        staticTrace("Route: Java override declarations");
                         String prefix = definition.group(1) == null ? "" : definition.group(1);
                         List<String> declarations = org.autoplot.jythonsupport.StaticCodeAnalysis
                                 .getOverrideCompletions(editor.getText(), caret, true);
                         for (String declaration : declarations) {
-                            arg0.addItem(new DefaultCompletionItem(declaration, prefix.length(),
+                            addStaticItem(arg0, new DefaultCompletionItem(declaration, prefix.length(),
                                     declaration, declaration, null));
                         }
                         return;
                     }
-                    if (before.matches("[ \t]*class[ \t]+([a-zA-Z_][a-zA-Z_0-9]*)?")) return;
+                    if (before.matches("[ \t]*class[ \t]+([a-zA-Z_][a-zA-Z_0-9]*)?")) {
+                        staticTrace("Route: class-name declaration (exclusive, no suggestions)");
+                        return;
+                    }
                     List<String> classBody = org.autoplot.jythonsupport.StaticCodeAnalysis
                             .queryClassBodyCompletions(editor.getText(), caret);
                     if (classBody != null) {
+                        staticTrace("Route: direct class-body statements");
                         int prefixLength = before.trim().length();
                         for (String entry : classBody) {
                             String description = entry.equals("def ") ? "Define a method"
                                     : "Class documentation (docstring)";
-                            arg0.addItem(new DefaultCompletionItem(entry, prefixLength,
+                            addStaticItem(arg0, new DefaultCompletionItem(entry, prefixLength,
                                     entry, entry, "inline:<html>" + description + "</html>"));
                         }
                         return;
@@ -199,15 +248,17 @@ public class JythonCompletionTask implements CompletionTask {
                         List<String> insertions = org.autoplot.jythonsupport.StaticCodeAnalysis
                                 .queryConstraintKeyInsertions(source, caret, true);
                         if (insertions != null) {
+                            staticTrace("Route: getParam constraint keys");
                             for (String key : insertions) {
                                 String entry = "'" + key + "': ";
-                                arg0.addItem(new DefaultCompletionItem(entry, 0, entry, entry, "inline:<html>" + constraintDescription(key) + "</html>"));
+                                addStaticItem(arg0, new DefaultCompletionItem(entry, 0, entry, entry, "inline:<html>" + constraintDescription(key) + "</html>"));
                             }
                             return;
                         }
                         List<String> choices = org.autoplot.jythonsupport.StaticCodeAnalysis
                                 .getAllowedValueReplacements(source, caret, true);
                         if (!choices.isEmpty()) {
+                            staticTrace("Route: getParam enumerated strings or quoted constraint keys");
                             int left = Integer.parseInt(choices.get(0));
                             int right = Integer.parseInt(choices.get(1));
                             int start = caret - left;
@@ -220,7 +271,7 @@ public class JythonCompletionTask implements CompletionTask {
                                 final String original = source.substring(start, end);
                                 for (String value : choices.subList(2, choices.size())) {
                                     if (!value.matches("[a-zA-Z0-9_. /:+-]*")) continue;
-                                    arg0.addItem(new DefaultCompletionItem(value, 0, value, value, null) {
+                                    addStaticItem(arg0, new DefaultCompletionItem(value, 0, value, value, null) {
                                         @Override
                                         public void defaultAction(javax.swing.text.JTextComponent component) {
                                             try {
@@ -245,15 +296,30 @@ public class JythonCompletionTask implements CompletionTask {
                         cc = new CompletionContext(CompletionContext.METHOD_NAME, expression[0], expression[1]);
                     } else if (expression != null) {
                     // Keep specialized legacy contexts, but never require one for a local name.
-                        cc = CompletionSupport.getCompletionContext(editor);
+                        cc = completionContext();
                         if (cc == null || cc.contextType == CompletionContext.DEFAULT_NAME) {
                             cc = new CompletionContext(CompletionContext.DEFAULT_NAME, "", expression[1]);
                         }
                     }
                 }
-                if (cc == null) cc = CompletionSupport.getCompletionContext(editor);
+                if (cc == null) cc = completionContext();
                 staticTrace("context=" + cc);
-            if (cc == null) {
+            if (inspection != null) {
+                if (cc == null) {
+                    staticTrace("No completion context");
+                } else if (CompletionContext.METHOD_NAME.equals(cc.contextType)) {
+                    staticTrace("Route: static member completion");
+                    int count = queryMethodsStatic(cc, null);
+                    if (count == 0) staticTrace("No static members; normal editor may use legacy fallback (not run)");
+                } else if (CompletionContext.DEFAULT_NAME.equals(cc.contextType)
+                        || CompletionContext.COMMAND_ARGUMENT.equals(cc.contextType)) {
+                    staticTrace("Route: static names");
+                    queryFunctionLocals(cc, null);
+                    staticTrace("Legacy name/argument completions not run");
+                } else {
+                    staticTrace("Route: legacy/specialized context " + cc.contextType + " (not run)");
+                }
+            } else if (cc == null) {
                 logger.fine("no completion context");
             } else {
                 doQuery( cc, arg0);
@@ -262,10 +328,11 @@ public class JythonCompletionTask implements CompletionTask {
             }
         } catch ( BadLocationException ex ) {
             logger.log( Level.WARNING, null, ex );
-            arg0.addItem( new MessageCompletionItem( ex.getMessage() ) );            
+            if (arg0 != null) arg0.addItem( new MessageCompletionItem( ex.getMessage() ) );
+            else staticTrace("Invalid caret/document location: " + ex.getMessage());            
         } finally {
-            JythonCompletionProvider.getInstance().setMessage("done getting completions");
-            arg0.finish();
+            if (inspection == null) JythonCompletionProvider.getInstance().setMessage("done getting completions");
+            if (arg0 != null) arg0.finish();
         }
     }
 
@@ -388,8 +455,9 @@ public class JythonCompletionTask implements CompletionTask {
     }
     
     /** Experimental static path. Unknown types retain the original completion path. */
-    private static void staticTrace(String message) {
-        if (Boolean.getBoolean("autoplot.staticCompletions.trace"))
+    private void staticTrace(String message) {
+        if (inspection != null) StaticCodeAnalysis.traceCompletion(message);
+        if (inspection == null && StaticCompletionSource.isTraceEnabled())
             System.err.println("[static completion] " + message);
     }
 
@@ -412,7 +480,8 @@ public class JythonCompletionTask implements CompletionTask {
                     staticTrace("original source query failed: " + ex);
                 }
                 if (type == null) {
-                    staticTrace("prepared source:\n" + prepared.source);
+                    staticTrace("Trying caret-line repair for receiver type");
+                    if (inspection == null && StaticCompletionSource.isTraceEnabled()) staticTrace("prepared source:\n" + prepared.source);
                     type = org.autoplot.jythonsupport.StaticCodeAnalysis.getInferredInstanceType(
                             prepared.source, cc.contextString, prepared.line, 1, true);
                 }
@@ -429,7 +498,7 @@ public class JythonCompletionTask implements CompletionTask {
                     if (!name.startsWith(cc.completable)) continue;
                     String label = name;
                     if (entry.getValue() != null) label += " <i>(" + entry.getValue().getSimpleName() + ")</i>";
-                    rs.addItem(new DefaultCompletionItem(name, cc.completable.length(), name,
+                    addStaticItem(rs, new DefaultCompletionItem(name, cc.completable.length(), name,
                             label, null, JAVAMETHOD_SORT, LOCALVARICON));
                     pythonCount++;
                 }
@@ -443,7 +512,7 @@ public class JythonCompletionTask implements CompletionTask {
                         if (!name.startsWith(cc.completable)) continue;
                         PyObject member = dictionary.__findattr__(name);
                         if (member == null) continue;
-                        rs.addItem(new DefaultCompletionItem(name, cc.completable.length(),
+                        addStaticItem(rs, new DefaultCompletionItem(name, cc.completable.length(),
                                     name, name, null, JAVAMETHOD_SORT, null));
                         count++;
                     }
@@ -458,7 +527,8 @@ public class JythonCompletionTask implements CompletionTask {
                     staticTrace("candidate=" + candidate.name);
             } catch (RuntimeException | LinkageError ex) {
                 logger.log(Level.FINE, "Static completion unavailable; using legacy", ex);
-                if (Boolean.getBoolean("staticCompletions.trace")) ex.printStackTrace(System.err);
+                if (inspection != null) staticTrace("Static completion unavailable: " + ex);
+                if (StaticCompletionSource.isTraceEnabled()) ex.printStackTrace(System.err);
                 return 0;
             }
             for (StaticMemberCompletion.Candidate c : candidates) {
@@ -477,14 +547,14 @@ public class JythonCompletionTask implements CompletionTask {
                     signature = fieldSignature(c.field);
                     icon = getIconFor(c.field);
                 }
-                rs.addItem(new DefaultCompletionItem(c.name, cc.completable.length(),
-                            c.name + args, label, getLinkForJavaSignature(signature), JAVAMETHOD_SORT, icon));
+                addStaticItem(rs, new DefaultCompletionItem(c.name, cc.completable.length(),
+                            c.name + args, label, (inspection == null ? getLinkForJavaSignature(signature) : null), JAVAMETHOD_SORT, icon));
             }
             return candidates.size() + pythonCount;
         }
 
     private int queryMethods(CompletionContext cc, CompletionResultSet rs) throws BadLocationException {
-        if ("true".equals(System.getProperty("staticCompletions","true"))) {
+        if (StaticCompletionSource.isEnabled()) {
             int count = queryMethodsStatic(cc, rs);
             if (count > 0) return count;
             staticTrace("no static candidates; falling back to legacy");
@@ -1069,7 +1139,7 @@ public class JythonCompletionTask implements CompletionTask {
      * @return subset sufficient to provide completions
      */
     private String sanitizeLeaveImports( String src ) {
-        if ("true".equals(System.getProperty("staticCompletions","true")) ) {
+        if (StaticCompletionSource.isEnabled()) {
             return SimplifyScriptSupport.simplifyScriptToCompletionsStatic(
                     editor.getText(), editor.getCaretPosition(), src);
         }
@@ -1121,7 +1191,7 @@ public class JythonCompletionTask implements CompletionTask {
     
     private Map<String, Class<?>> queryFunctionLocals(CompletionContext cc,
             CompletionResultSet rs) throws BadLocationException {
-        if (!"true".equals(System.getProperty("staticCompletions","true"))) return Collections.emptyMap();
+        if (inspection == null && !StaticCompletionSource.isEnabled()) return Collections.emptyMap();
         Map<String, Class<?>> names;
         try {
             StaticCompletionSource prepared = StaticCompletionSource.prepare(
@@ -1133,18 +1203,29 @@ public class JythonCompletionTask implements CompletionTask {
             } catch (RuntimeException ex) {
                 staticTrace("original name query failed: " + ex);
             }
-            if (names.isEmpty()) names = org.autoplot.jythonsupport.StaticCodeAnalysis.getLocalCompletionNames(
+            if (names.isEmpty()) {
+                staticTrace("Trying caret-line repair for local names");
+                names = org.autoplot.jythonsupport.StaticCodeAnalysis.getLocalCompletionNames(
                     prepared.source, prepared.line, 1, true);
+            }
         } catch (RuntimeException | LinkageError ex) {
             logger.log(Level.FINE, "Static local name completion unavailable", ex);
+            if (inspection != null) staticTrace("Static local name completion unavailable: " + ex);
             return Collections.emptyMap();
+        }
+        if (inspection != null) {
+            staticTrace("Inferred local names before prefix filtering:");
+            for (Map.Entry<String, Class<?>> entry : names.entrySet()) {
+                staticTrace(entry.getKey() + "__CLASSTYPE = "
+                        + (entry.getValue() == null ? "unknown" : entry.getValue().getName()));
+            }
         }
         names = new LinkedHashMap<>(names);
         names.entrySet().removeIf(e -> !e.getKey().startsWith(cc.completable));
         for (Map.Entry<String, Class<?>> e : names.entrySet()) {
             String name = e.getKey();
             String label = name + (e.getValue() == null ? "" : " <i>(" + e.getValue().getSimpleName() + ")</i>");
-            if (rs != null) rs.addItem(new DefaultCompletionItem(name, cc.completable.length(),
+            if (rs != null || inspection != null) addStaticItem(rs, new DefaultCompletionItem(name, cc.completable.length(),
                         name, label, null, LOCALVAR_SORT, LOCALVARICON));
         }
         return names;
