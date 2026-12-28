@@ -3,12 +3,15 @@ package org.das2.jythoncompletion;
 /** Replace the unfinished caret line with a statement in the same lexical scope.
  * Earlier incomplete multiline statements are intentionally left to legacy recovery. */
 public final class StaticCompletionSource {
+    
     /** Preferred switch; accept the original experimental spelling as an alias.
      * The preferred spelling wins over its alias; within each spelling,
      * a system property wins over an environment variable.
      */
     public static boolean isEnabled() {
-        return Boolean.parseBoolean(setting("staticCompletions", "autoplot.staticCompletions"));
+        String value = setting("staticCompletions",
+                               "autoplot.staticCompletions");
+        return value == null || Boolean.parseBoolean(value);
     }
 
     public static boolean isTraceEnabled() {
