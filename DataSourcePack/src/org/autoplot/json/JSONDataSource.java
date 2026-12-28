@@ -30,7 +30,7 @@ public class JSONDataSource extends AbstractDataSource {
     public QDataSet getDataSet(ProgressMonitor mon) throws Exception {
         File f= getFile(mon);
         String key= getParam("arg_0", "0");
-        final String dep0= getParam("depend0",null);
+        String dep0= getParam("depend0",null);
         int ikey=-1;
         int idep0=-1;
         Class expecting=null;
@@ -41,8 +41,12 @@ public class JSONDataSource extends AbstractDataSource {
                 Object ob= iter.next();
                 if ( ob instanceof JSONArray ) {
                     JSONArray job= (JSONArray)ob;
+                    if ( key.startsWith("field") ) key= key.substring(5);
                     ikey= Integer.parseInt(key);
-                    idep0= Integer.parseInt(dep0);
+                    if ( dep0!=null ) {
+                        if ( dep0.startsWith("field") ) dep0= dep0.substring(5);
+                        idep0= Integer.parseInt(dep0);
+                    }
                     Datum d= Ops.datum(job.get(ikey));
                     if ( dep0==null ) {
                         build.nextRecord( new Object[] { d } );

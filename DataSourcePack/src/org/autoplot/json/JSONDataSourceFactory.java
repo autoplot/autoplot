@@ -28,10 +28,15 @@ public class JSONDataSourceFactory extends AbstractDataSourceFactory {
         for ( int i=0; i<jarray.length(); i++ ) {
             String s= "field"+i;
             String val= String.valueOf( jarray.get(i) );
-            result.add(new CompletionContext(
-                CompletionContext.CONTEXT_PARAMETER_VALUE,
-                s,
-                s+" ("+val+")", null ) );
+            CompletionContext cc1;
+            if ( cc.context==CompletionContext.CONTEXT_PARAMETER_NAME ) {
+                cc1=
+                    new CompletionContext( CompletionContext.CONTEXT_PARAMETER_NAME, s, this, "arg_0", s + " ("+val+")", null, true );
+            } else {
+                cc1=
+                    new CompletionContext( CompletionContext.CONTEXT_PARAMETER_VALUE, s, this, null, s + " ("+val+")", null, true );
+            }
+            result.add( cc1 );
         }
         return result;
     }
