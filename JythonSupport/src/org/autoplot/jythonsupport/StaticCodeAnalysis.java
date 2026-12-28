@@ -1945,15 +1945,53 @@ public class StaticCodeAnalysis {
 
     private static final class QueryComplete extends RuntimeException { }
 
+    /**
+     * Parse a completion-only copy. Prefer the entire document, including
+     * evidence after the caret (e.g. Java callback calls and getParam lists).
+     * On a syntax error strictly after the caret, drop the offending line
+     * and its suffix. Retry a bounded number of times for unfinished suites
+     * and EOF errors. Never remove the caret line or hide an earlier error.
+     * Ordinary linting continues to parse the unmodified document.
+     */
+    private static Module parseCompletionModule(String script, int caretLine) {
+        String candidate = script;
+        String[] lines = null;
+        int remaining = 0;
+        for (int attempt = 0; ; attempt++) {
+            try {
+                return (Module) org.python.core.parser.parse(candidate, "exec");
+            } catch (PySyntaxError ex) {
+                if (attempt >= 8) throw ex;
+                int errorLine = 0;
+                // Jython 2.2 SyntaxError.value: (message, (file, line, column, text)).
+                try {
+                    PyObject line = ex.value.__getitem__(1).__getitem__(1);
+                    if (line instanceof PyInteger) errorLine = ((PyInteger) line).getValue();
+                } catch (RuntimeException invalidLocation) {
+                    throw ex;
+                }
+                if (errorLine <= caretLine) throw ex;
+                if (lines == null) {
+                    lines = script.split("\n", -1);
+                    remaining = lines.length;
+                }
+                int keep = Math.min(remaining - 1, errorLine - 1);
+                if (keep < caretLine) throw ex;
+                remaining = keep;
+                candidate = String.join("\n", Arrays.copyOf(lines, remaining)) + "\n";
+            }
+        }
+    }
+
     /** Query a Java expression before a statement at a one-based source position.
-     * Requires a syntactically complete script. Unknown or ambiguous types return null. */
+     * Allows recovery from syntax errors after the query line. Unknown or ambiguous types return null. */
     public static Class<?> getInferredType(String script, String expression, int line, int column,
             ScriptEnvironment env) {
         return inferType(script, expression, line, column, env, false);
     }
 
     private static Module prepareCompletion(Analyzer target, ScriptEnvironment env, String script) throws Exception {
-        Module module = (Module) org.python.core.parser.parse(script, "exec");
+        Module module = parseCompletionModule(script, target.queryLine);
         Analyzer evidence = analyzer(env, null);
         evidence.collectCalls = true;
         evidence.run(module);
@@ -1969,7 +2007,7 @@ public class StaticCodeAnalysis {
 
     /** Definitely assigned names in the current function, with optional Java types.
      * A null map value means the name is known but its Java type is not.
-     * Coordinates are one-based; source must parse, and contain a statement at the caret.
+     * Coordinates are one-based; the recovered source must contain a statement at the caret.
      */
     public static Map<String, Class<?>> getLocalCompletionNames(String script,
             int line, int column, boolean appContext) {
@@ -2013,7 +2051,7 @@ public class StaticCodeAnalysis {
             final List<String> choices = new ArrayList<>();
             final boolean[] found = {false};
             try {
-                Module module = (Module) org.python.core.parser.parse(repaired, "exec");
+                Module module = parseCompletionModule(repaired, line);
                 new Walker() {
                     @Override
                     public Object visitClassDef(ClassDef n) throws Exception {
@@ -2061,7 +2099,7 @@ public class StaticCodeAnalysis {
         a.queryLine = script.substring(0, start).split("\n", -1).length;
         a.queryColumn = 1;
         try {
-            a.run((Module) org.python.core.parser.parse(repaired, "exec"));
+            a.run(parseCompletionModule(repaired, a.queryLine));
         } catch (QueryComplete done) {
             List<String> matches = new ArrayList<>();
             for (String declaration : a.overrideSuggestions) {
@@ -2149,7 +2187,8 @@ public class StaticCodeAnalysis {
         a.enumReplaceWhole = replaceWhole;
         try {
             String marked = script.substring(0, caret) + marker + script.substring(caret);
-            a.run((Module) org.python.core.parser.parse(marked, "exec"));
+            int caretLine = script.substring(0, caret).split("\n", -1).length;
+            a.run(parseCompletionModule(marked, caretLine));
         } catch (QueryComplete done) {
             List<String> result = new ArrayList<>();
             result.add(Integer.toString(a.enumPrefixLength));
