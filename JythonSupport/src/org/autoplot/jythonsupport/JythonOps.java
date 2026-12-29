@@ -654,7 +654,7 @@ public class JythonOps {
      * Here is an example use:
      * <blockquote><pre><small>{@code
      *import sys
-     *addToSearchPath( sys.path, 'http://www-us.apache.org/dist//commons/math/binaries/commons-math3-3.6.1-bin.zip/commons-math3-3.6.1/commons-math3-3.6.1.jar', monitor )
+     *addToSearchPath( sys.path, 'https://dlcdn.apache.org//commons/math/binaries/commons-math3-3.6.1-bin.zip/commons-math3-3.6.1/commons-math3-3.6.1.jar', monitor )
      *from org.apache.commons.math3.distribution import BetaDistribution
      *beta= BetaDistribution(2,5)
      *
@@ -686,7 +686,7 @@ public class JythonOps {
      * Here is an example use:
      * <blockquote><pre><small>{@code
      *import sys
-     *addToSearchPath( sys.path, 'http://www-us.apache.org/dist//commons/math/binaries/commons-math3-3.6.1-bin.zip/commons-math3-3.6.1/commons-math3-3.6.1.jar', monitor )
+     *addToSearchPath( sys.path, 'https://dlcdn.apache.org//commons/math/binaries/commons-math3-3.6.1-bin.zip/commons-math3-3.6.1/commons-math3-3.6.1.jar', monitor )
      *from org.apache.commons.math3.distribution import BetaDistribution
      *beta= BetaDistribution(2,5)
      *
